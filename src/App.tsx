@@ -1,0 +1,520 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ActiveTab,
+  AppSettings,
+  ExamType,
+  SchoolProfile,
+  Student,
+} from './types';
+import {
+  createSampleDemoData,
+  getInitialState,
+  loadFromIDBIfEmpty,
+  PersistedState,
+  saveState,
+} from './utils/storage';
+import { OnboardingScreen } from './components/OnboardingScreen';
+import { Dashboard } from './components/Dashboard';
+import { StudentManager } from './components/StudentManager';
+import { MarksEntry } from './components/MarksEntry';
+import { GoshwaraReport } from './components/GoshwaraReport';
+import { ReportCardView } from './components/ReportCardView';
+import { SettingsBackup } from './components/SettingsBackup';
+import { InstallGuideModal } from './components/InstallGuideModal';
+import {
+  LayoutDashboard,
+  Users,
+  ClipboardEdit,
+  FileSpreadsheet,
+  Award,
+  Settings,
+  Download,
+  BookOpenCheck,
+  ChevronRight,
+  School,
+} from 'lucide-react';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const NAV_ITEMS: {
+  id: ActiveTab;
+  label: string;
+  shortLabel: string;
+  icon: React.FC<{ className?: string }>;
+}[] = [
+  { id: 'dashboard', label: 'डैशबोर्ड', shortLabel: 'मुख्य', icon: LayoutDashboard },
+  { id: 'students', label: 'विद्यार्थी पंजीयन', shortLabel: 'विद्यार्थी', icon: Users },
+  { id: 'marks', label: 'अंक प्रविष्टि', shortLabel: 'अंक', icon: ClipboardEdit },
+  { id: 'goshwara', label: 'गोश्वारा / पत्रक', shortLabel: 'गोश्वारा', icon: FileSpreadsheet },
+  { id: 'reportCard', label: 'प्रगति पत्रक', shortLabel: 'अंकसूची', icon: Award },
+  { id: 'settings', label: 'सेटिंग्स एवं बैकअप', shortLabel: 'सेटिंग्स', icon: Settings },
+];
+
+export default function App() {
+  const [state, setState] = useState<PersistedState>(() => getInitialState());
+  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [isStandalone, setIsStandalone] = useState<boolean>(false);
+  const [swStatus, setSwStatus] = useState<'ready' | 'loading' | 'dev' | 'unsupported'>(() => {
+    if (!import.meta.env.PROD) return 'dev';
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return 'unsupported';
+    return navigator.serviceWorker.controller ? 'ready' : 'loading';
+  });
+
+  useEffect(() => {
+    const standaloneCheck =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    setIsStandalone(standaloneCheck);
+
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then(() => setSwStatus('ready'))
+        .catch(() => setSwStatus('unsupported'));
+    }
+
+    const handleInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('beforeinstallprompt', handleInstallPrompt);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleInstallPrompt);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const { outcome } = await installPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setInstallPrompt(null);
+        setShowInstallGuide(false);
+      }
+    } else {
+      setShowInstallGuide(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!state.school.setupCompleted) {
+      loadFromIDBIfEmpty().then((idbState) => {
+        if (idbState && idbState.school.setupCompleted) {
+          setState(idbState);
+        }
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    saveState(state);
+  }, [state]);
+
+  const handleOnboardingComplete = (profile: SchoolProfile, loadDemo: boolean) => {
+    if (loadDemo) {
+      const demo = createSampleDemoData();
+      setState((prev) => ({
+        ...prev,
+        school: profile,
+        students: demo.students,
+        marks: demo.marks,
+      }));
+    } else {
+      setState((prev) => ({
+        ...prev,
+        school: profile,
+      }));
+    }
+  };
+
+  const handleAddStudent = (student: Student) => {
+    setState((prev) => ({
+      ...prev,
+      students: [...prev.students, student],
+    }));
+  };
+
+  const handleUpdateStudent = (updated: Student) => {
+    setState((prev) => ({
+      ...prev,
+      students: prev.students.map((s) => (s.id === updated.id ? updated : s)),
+    }));
+  };
+
+  const handleDeleteStudent = (id: string) => {
+    setState((prev) => {
+      const nextMarks = { ...prev.marks };
+      delete nextMarks[id];
+      return {
+        ...prev,
+        students: prev.students.filter((s) => s.id !== id),
+        marks: nextMarks,
+      };
+    });
+  };
+
+  const handleBulkAddStudents = (newStudents: Student[]) => {
+    setState((prev) => ({
+      ...prev,
+      students: [...prev.students, ...newStudents],
+    }));
+  };
+
+  const handleUpdateMark = (
+    studentId: string,
+    examType: ExamType,
+    subjectId: string,
+    field: 'written' | 'project',
+    value: number | null
+  ) => {
+    setState((prev) => {
+      const studentMarks = prev.marks[studentId] ?? {};
+      const examMarks = studentMarks[examType] ?? {};
+      const prevSub = examMarks[subjectId] ?? { written: null, project: null };
+
+      return {
+        ...prev,
+        marks: {
+          ...prev.marks,
+          [studentId]: {
+            ...studentMarks,
+            [examType]: {
+              ...examMarks,
+              [subjectId]: {
+                ...prevSub,
+                [field]: value,
+              },
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleUpdateSchool = (school: SchoolProfile) => {
+    setState((prev) => ({ ...prev, school }));
+  };
+
+  const handleUpdateSettings = (settings: AppSettings) => {
+    setState((prev) => ({ ...prev, settings }));
+  };
+
+  const handleRestoreState = (restored: PersistedState) => {
+    setState(restored);
+  };
+
+  const handleLoadDemoData = () => {
+    const demo = createSampleDemoData();
+    setState((prev) => {
+      const existingIds = new Set(prev.students.map((s) => s.id));
+      const added = demo.students.filter((s) => !existingIds.has(s.id));
+      return {
+        ...prev,
+        students: [...prev.students, ...added],
+        marks: { ...demo.marks, ...prev.marks },
+      };
+    });
+  };
+
+  const handleResetAllData = () => {
+    setState((prev) => ({
+      ...prev,
+      students: [],
+      marks: {},
+    }));
+  };
+
+  if (!state.school.setupCompleted) {
+    return (
+      <OnboardingScreen
+        initialSchool={state.school}
+        onComplete={handleOnboardingComplete}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex bg-[#F4F7FB] text-slate-900 overflow-x-hidden">
+      {/* Clean White Left Sidebar (Desktop - Smart Pathshala inspired) */}
+      <aside className="no-print hidden lg:flex flex-col w-64 shrink-0 bg-white border-r border-slate-200/80 sticky top-0 h-screen">
+        {/* Brand Logo */}
+        <div className="h-18 px-5 flex items-center gap-3 border-b border-slate-100">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-sm shrink-0">
+            <BookOpenCheck className="w-6 h-6" />
+          </div>
+          <div className="leading-tight">
+            <div className="font-extrabold text-slate-900 text-base tracking-tight">
+              स्मार्ट पाठशाला
+            </div>
+            <div className="text-[11px] font-bold text-sky-600">
+              परीक्षा परिणाम पोर्टल
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="flex-1 px-3 py-5 space-y-1.5 overflow-y-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${
+                  isActive
+                    ? 'bg-sky-50 text-sky-700'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                {isActive && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-sky-500" />
+                )}
+                <span className="flex items-center gap-3">
+                  <Icon
+                    className={`w-5 h-5 shrink-0 ${
+                      isActive ? 'text-sky-600' : 'text-slate-400'
+                    }`}
+                  />
+                  <span>{item.label}</span>
+                </span>
+                <ChevronRight
+                  className={`w-4 h-4 transition ${
+                    isActive ? 'text-sky-500 opacity-100' : 'text-slate-300 opacity-60'
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom Cluster/Block Quick Info */}
+        <div className="p-4 border-t border-slate-100">
+          <div className="p-3 rounded-xl bg-gradient-to-r from-sky-50 to-amber-50 border border-sky-100/80">
+            <div className="text-[11px] font-bold text-slate-500">संकुल / विकासखंड</div>
+            <div className="text-xs font-extrabold text-slate-800 truncate mt-0.5">
+              {state.school.cluster} • {state.school.block}
+            </div>
+            <div className="text-[11px] text-slate-500 truncate">
+              जिला: {state.school.district}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Right Column: Clean White Topbar + Main Canvas */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Clean White Top Header (Hidden on Print) */}
+        <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
+          <div className="px-3.5 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-3">
+            {/* Left Greeting / Mobile Brand */}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="lg:hidden w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-xs shrink-0">
+                <BookOpenCheck className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="hidden sm:block text-sm font-bold text-slate-700 truncate">
+                  स्मार्ट पाठशाला परीक्षा पोर्टल में आपका स्वागत है
+                </p>
+                <p className="sm:hidden font-extrabold text-sm text-slate-900 truncate leading-tight">
+                  {state.school.schoolName}
+                </p>
+                <p className="sm:hidden text-[11px] text-slate-500 truncate">
+                  संकुल: {state.school.cluster} • {state.school.block}
+                </p>
+              </div>
+            </div>
+
+            {/* Right Status, Install Button & School Profile Pill */}
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              {/* Live Offline Ready Badge */}
+              <span
+                title={
+                  swStatus === 'ready'
+                    ? 'Service Worker + IndexedDB सक्रिय — अब बिना इंटरनेट के भी ऐप चलेगा'
+                    : swStatus === 'dev'
+                      ? 'Development मोड: ऑफलाइन टेस्ट करने के लिए "npm run build" और "npm run preview" चलाएं'
+                      : 'ऑफलाइन कैश तैयार हो रहा है...'
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-bold ${
+                  swStatus === 'ready'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-amber-50 border-amber-200 text-amber-700'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    swStatus === 'ready' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                  }`}
+                />
+                <span className="hidden sm:inline">
+                  {swStatus === 'dev'
+                    ? 'Dev मोड'
+                    : swStatus === 'ready'
+                      ? isOnline
+                        ? 'ऑफलाइन तैयार'
+                        : 'ऑफलाइन मोड'
+                      : 'कैश लोड...'}
+                </span>
+                <span className="sm:hidden">
+                  {swStatus === 'ready' ? 'ऑफलाइन' : 'Dev'}
+                </span>
+              </span>
+
+              {/* Install App CTA */}
+              {!isStandalone && (
+                <button
+                  type="button"
+                  onClick={handleInstallApp}
+                  className="min-h-[38px] px-3 py-1.5 rounded-full bg-sky-500 hover:bg-sky-600 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">ऐप इंस्टॉल करें</span>
+                  <span className="md:hidden">इंस्टॉल</span>
+                </button>
+              )}
+
+              {/* School Profile Chip (Desktop) */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="hidden md:flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition cursor-pointer max-w-[260px]"
+              >
+                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shrink-0">
+                  <School className="w-4 h-4" />
+                </div>
+                <div className="text-left min-w-0 leading-tight">
+                  <div className="text-xs font-extrabold text-slate-800 truncate">
+                    {state.school.schoolName}
+                  </div>
+                  <div className="text-[10px] font-semibold text-slate-500">
+                    सत्र {state.school.session}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content Area */}
+        <main className="flex-1 min-w-0 p-3.5 sm:p-6 pb-24 lg:pb-8 max-w-[1400px] w-full mx-auto print:p-0 print:max-w-none">
+          {activeTab === 'dashboard' && (
+            <Dashboard
+              school={state.school}
+              students={state.students}
+              marks={state.marks}
+              settings={state.settings}
+              onNavigate={setActiveTab}
+            />
+          )}
+
+          {activeTab === 'students' && (
+            <StudentManager
+              school={state.school}
+              students={state.students}
+              onAddStudent={handleAddStudent}
+              onUpdateStudent={handleUpdateStudent}
+              onDeleteStudent={handleDeleteStudent}
+              onBulkAddStudents={handleBulkAddStudents}
+            />
+          )}
+
+          {activeTab === 'marks' && (
+            <MarksEntry
+              students={state.students}
+              marks={state.marks}
+              settings={state.settings}
+              onUpdateMark={handleUpdateMark}
+            />
+          )}
+
+          {activeTab === 'goshwara' && (
+            <GoshwaraReport
+              school={state.school}
+              students={state.students}
+              marks={state.marks}
+              settings={state.settings}
+            />
+          )}
+
+          {activeTab === 'reportCard' && (
+            <ReportCardView
+              school={state.school}
+              students={state.students}
+              marks={state.marks}
+              settings={state.settings}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsBackup
+              school={state.school}
+              settings={state.settings}
+              students={state.students}
+              marks={state.marks}
+              onUpdateSchool={handleUpdateSchool}
+              onUpdateSettings={handleUpdateSettings}
+              onRestoreState={handleRestoreState}
+              onLoadDemoData={handleLoadDemoData}
+              onResetAllData={handleResetAllData}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar (with iPhone safe-area padding) */}
+      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]">
+        <div className="grid grid-cols-6">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`relative flex flex-col items-center justify-center py-2.5 px-1 text-[10px] font-bold transition cursor-pointer ${
+                  isActive ? 'text-sky-600' : 'text-slate-500'
+                }`}
+              >
+                {isActive && (
+                  <span className="absolute top-0 left-3 right-3 h-0.5 rounded-b-full bg-sky-500" />
+                )}
+                <Icon
+                  className={`w-5 h-5 mb-0.5 ${
+                    isActive ? 'text-sky-600' : 'text-slate-400'
+                  }`}
+                />
+                <span className="truncate max-w-full">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* PWA Install Guide Modal */}
+      {showInstallGuide && (
+        <InstallGuideModal
+          canDirectInstall={Boolean(installPrompt)}
+          onDirectInstall={handleInstallApp}
+          onClose={() => setShowInstallGuide(false)}
+        />
+      )}
+    </div>
+  );
+}

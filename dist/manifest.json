@@ -1,0 +1,33 @@
+{
+  "name": "शाला परीक्षा परिणाम (School Exam Portal)",
+  "short_name": "परीक्षा ऐप",
+  "description": "छत्तीसगढ़ विद्यालय परीक्षा एवं परीक्षाफल प्रबंधन प्रणाली — विकासखंड साजा (100% ऑफलाइन PWA)",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e3a8a",
+  "lang": "hi",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

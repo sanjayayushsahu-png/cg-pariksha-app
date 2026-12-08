@@ -1,0 +1,77 @@
+export type ClassNum = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+
+export type ExamType = 'quarterly' | 'halfYearly' | 'annual';
+
+export type GradeCode = 'A+' | 'A' | 'B+' | 'B' | 'C+' | 'C' | 'D' | 'E' | '-';
+
+export interface SchoolProfile {
+  district: string;       // जिला (Default: बेमेतरा)
+  block: string;          // विकासखंड (Default: साजा)
+  cluster: string;        // संकुल (Default: मोहतरा)
+  schoolName: string;     // स्कूल का नाम
+  session: string;        // शैक्षणिक सत्र (e.g. 2025-26)
+  udiseCode?: string;     // यूडाइस कोड (वैकल्पिक)
+  setupCompleted: boolean;
+}
+
+export interface AppSettings {
+  /** For Classes 3, 4, 5 Annual Exam: 50 (40W + 10P) or 100 (80W + 20P) */
+  class3to5AnnualMax: 50 | 100;
+}
+
+export type Gender = 'boy' | 'girl';
+
+export interface Student {
+  id: string;
+  name: string;           // विद्यार्थी का नाम
+  fatherName: string;     // पिता का नाम
+  motherName: string;     // माता का नाम (वैकल्पिक)
+  dob: string;            // जन्म तिथि (DD/MM/YYYY)
+  gender?: Gender;        // लिंग (बालक / बालिका)
+  classNum: ClassNum;     // कक्षा (1 से 8)
+  rollNo: string;         // रोल नंबर / सरल क्रमांक
+  createdAt: string;
+}
+
+export interface SubjectDef {
+  id: string;
+  name: string;
+  shortName: string;
+}
+
+export interface MaxMarksRule {
+  total: number;
+  written: number;
+  project: number;
+}
+
+export interface SubjectMark {
+  written: number | null;
+  project: number | null;
+}
+
+/**
+ * MarksStore structure:
+ * marks[studentId][examType][subjectId] = { written, project }
+ */
+export type MarksStore = Record<
+  string,
+  Partial<Record<ExamType, Record<string, SubjectMark>>>
+>;
+
+export interface AppDataSnapshot {
+  version: number;
+  exportedAt: string;
+  school: SchoolProfile;
+  settings: AppSettings;
+  students: Student[];
+  marks: MarksStore;
+}
+
+export type ActiveTab =
+  | 'dashboard'
+  | 'students'
+  | 'marks'
+  | 'goshwara'
+  | 'reportCard'
+  | 'settings';
