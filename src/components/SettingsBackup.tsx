@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AppSettings, ClassNum, MarksStore, SchoolProfile, Student } from '../types';
+import { AppSettings, ClassNum, MarksStore, SchoolProfile, Student, SyncMeta } from '../types';
 import {
   buildBackupSnapshot,
   mergeBackupStates,
@@ -29,6 +29,7 @@ interface SettingsBackupProps {
   settings: AppSettings;
   students: Student[];
   marks: MarksStore;
+  syncMeta: SyncMeta;
   onUpdateSchool: (school: SchoolProfile) => void;
   onUpdateSettings: (settings: AppSettings) => void;
   onRestoreState: (state: PersistedState) => void;
@@ -41,6 +42,7 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
   settings,
   students,
   marks,
+  syncMeta,
   onUpdateSchool,
   onUpdateSettings,
   onRestoreState,
@@ -71,11 +73,11 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
   const mergePreview = useMemo(() => {
     if (!pendingMergeStates || pendingMergeStates.length === 0) return null;
     return mergeBackupStates(
-      { school, settings, students, marks },
+      { school, settings, students, marks, syncMeta },
       pendingMergeStates,
       conflictStrategy
     );
-  }, [pendingMergeStates, school, settings, students, marks, conflictStrategy]);
+  }, [pendingMergeStates, school, settings, students, marks, syncMeta, conflictStrategy]);
 
   const showMessage = (type: 'success' | 'error', text: string) => {
     setMessage({ type, text });
@@ -101,7 +103,10 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
   };
 
   const handleDownloadBackup = (onlyClass?: ClassNum) => {
-    const snapshot = buildBackupSnapshot({ school, settings, students, marks }, onlyClass);
+    const snapshot = buildBackupSnapshot(
+      { school, settings, students, marks, syncMeta },
+      onlyClass
+    );
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
       type: 'application/json;charset=utf-8',
     });

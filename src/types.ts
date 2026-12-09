@@ -68,10 +68,31 @@ export interface AppDataSnapshot {
   marks: MarksStore;
 }
 
+export interface SyncMeta {
+  isSynced: boolean;
+  lastSyncedAt: string | null;
+}
+
+export interface CloudSchoolRecord {
+  id: string;
+  udise_code: string;
+  academic_session: string;
+  district: string;
+  block: string;
+  cluster: string;
+  school_name: string;
+  total_students: number;
+  students_data: Student[];
+  marks_data: MarksStore;
+  settings_data?: Partial<AppSettings>;
+  updated_at: string;
+}
+
 export type ActiveTab =
   | 'dashboard'
   | 'students'
   | 'marks'
   | 'goshwara'
   | 'reportCard'
+  | 'admin'
   | 'settings';

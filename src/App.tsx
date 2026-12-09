@@ -13,12 +13,14 @@ import {
   PersistedState,
   saveState,
 } from './utils/storage';
+import { formatSyncTimestamp, syncSchoolDataToCloud } from './utils/cloudSync';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { Dashboard } from './components/Dashboard';
 import { StudentManager } from './components/StudentManager';
 import { MarksEntry } from './components/MarksEntry';
 import { GoshwaraReport } from './components/GoshwaraReport';
 import { ReportCardView } from './components/ReportCardView';
+import { AdminDashboard } from './components/AdminDashboard';
 import { SettingsBackup } from './components/SettingsBackup';
 import { InstallGuideModal } from './components/InstallGuideModal';
 import { BrandLogo } from './components/BrandLogo';
@@ -30,9 +32,14 @@ import {
   Award,
   Settings,
   Download,
-  BookOpenCheck,
   ChevronRight,
   School,
+  CloudUpload,
+  RefreshCw,
+  ShieldCheck,
+  CheckCircle2,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -51,6 +58,7 @@ const NAV_ITEMS: {
   { id: 'marks', label: 'अंक प्रविष्टि', shortLabel: 'अंक', icon: ClipboardEdit },
   { id: 'goshwara', label: 'गोश्वारा / पत्रक', shortLabel: 'गोश्वारा', icon: FileSpreadsheet },
   { id: 'reportCard', label: 'प्रगति पत्रक', shortLabel: 'अंकसूची', icon: Award },
+  { id: 'admin', label: 'ब्लॉक/संकुल रिपोर्ट (Admin)', shortLabel: 'एडमिन', icon: ShieldCheck },
   { id: 'settings', label: 'सेटिंग्स एवं बैकअप', shortLabel: 'सेटिंग्स', icon: Settings },
 ];
 
@@ -63,23 +71,20 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [isStandalone, setIsStandalone] = useState<boolean>(false);
-  const [swStatus, setSwStatus] = useState<'ready' | 'loading' | 'dev' | 'unsupported'>(() => {
-    if (!import.meta.env.PROD) return 'dev';
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return 'unsupported';
-    return navigator.serviceWorker.controller ? 'ready' : 'loading';
-  });
+
+  // Cloud Sync UI state
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    goToSettings?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const standaloneCheck =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
     setIsStandalone(standaloneCheck);
-
-    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.ready
-        .then(() => setSwStatus('ready'))
-        .catch(() => setSwStatus('unsupported'));
-    }
 
     const handleInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -125,6 +130,31 @@ export default function App() {
     saveState(state);
   }, [state]);
 
+  const handleCloudSync = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    setSyncNotice(null);
+    const res = await syncSchoolDataToCloud(state);
+    setIsSyncing(false);
+
+    if (res.ok && res.syncedAt) {
+      setState((prev) => ({
+        ...prev,
+        syncMeta: {
+          isSynced: true,
+          lastSyncedAt: res.syncedAt!,
+        },
+      }));
+      setSyncNotice({ type: 'success', text: res.message });
+    } else {
+      setSyncNotice({
+        type: 'error',
+        text: res.message,
+        goToSettings: res.missingProfileField,
+      });
+    }
+  };
+
   const handleOnboardingComplete = (profile: SchoolProfile, loadDemo: boolean) => {
     if (loadDemo) {
       const demo = createSampleDemoData();
@@ -133,11 +163,13 @@ export default function App() {
         school: profile,
         students: demo.students,
         marks: demo.marks,
+        syncMeta: { ...prev.syncMeta, isSynced: false },
       }));
     } else {
       setState((prev) => ({
         ...prev,
         school: profile,
+        syncMeta: { ...prev.syncMeta, isSynced: false },
       }));
     }
   };
@@ -146,6 +178,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       students: [...prev.students, student],
+      syncMeta: { ...prev.syncMeta, isSynced: false },
     }));
   };
 
@@ -153,6 +186,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       students: prev.students.map((s) => (s.id === updated.id ? updated : s)),
+      syncMeta: { ...prev.syncMeta, isSynced: false },
     }));
   };
 
@@ -164,6 +198,7 @@ export default function App() {
         ...prev,
         students: prev.students.filter((s) => s.id !== id),
         marks: nextMarks,
+        syncMeta: { ...prev.syncMeta, isSynced: false },
       };
     });
   };
@@ -172,6 +207,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       students: [...prev.students, ...newStudents],
+      syncMeta: { ...prev.syncMeta, isSynced: false },
     }));
   };
 
@@ -202,20 +238,32 @@ export default function App() {
             },
           },
         },
+        syncMeta: { ...prev.syncMeta, isSynced: false },
       };
     });
   };
 
   const handleUpdateSchool = (school: SchoolProfile) => {
-    setState((prev) => ({ ...prev, school }));
+    setState((prev) => ({
+      ...prev,
+      school,
+      syncMeta: { ...prev.syncMeta, isSynced: false },
+    }));
   };
 
   const handleUpdateSettings = (settings: AppSettings) => {
-    setState((prev) => ({ ...prev, settings }));
+    setState((prev) => ({
+      ...prev,
+      settings,
+      syncMeta: { ...prev.syncMeta, isSynced: false },
+    }));
   };
 
   const handleRestoreState = (restored: PersistedState) => {
-    setState(restored);
+    setState({
+      ...restored,
+      syncMeta: { ...restored.syncMeta, isSynced: false },
+    });
   };
 
   const handleLoadDemoData = () => {
@@ -227,6 +275,7 @@ export default function App() {
         ...prev,
         students: [...prev.students, ...added],
         marks: { ...demo.marks, ...prev.marks },
+        syncMeta: { ...prev.syncMeta, isSynced: false },
       };
     });
   };
@@ -236,6 +285,7 @@ export default function App() {
       ...prev,
       students: [],
       marks: {},
+      syncMeta: { ...prev.syncMeta, isSynced: false },
     }));
   };
 
@@ -248,9 +298,11 @@ export default function App() {
     );
   }
 
+  const hasPendingSync = !state.syncMeta.isSynced;
+
   return (
     <div className="min-h-screen flex bg-[#F4F7FB] text-slate-900 overflow-x-hidden">
-      {/* Clean White Left Sidebar (Desktop - Smart Pathshala inspired) */}
+      {/* Clean White Left Sidebar (Desktop) */}
       <aside className="no-print hidden lg:flex flex-col w-64 shrink-0 bg-white border-r border-slate-200/80 sticky top-0 h-screen">
         {/* Brand Logo */}
         <div className="h-18 px-5 flex items-center gap-3 border-b border-slate-100">
@@ -268,7 +320,7 @@ export default function App() {
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 px-3 py-5 space-y-1.5 overflow-y-auto">
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -277,7 +329,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-bold transition cursor-pointer ${
+                className={`relative w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
                   isActive
                     ? 'bg-sky-50 text-sky-700'
                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -286,16 +338,16 @@ export default function App() {
                 {isActive && (
                   <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-sky-500" />
                 )}
-                <span className="flex items-center gap-3">
+                <span className="flex items-center gap-3 min-w-0">
                   <Icon
                     className={`w-5 h-5 shrink-0 ${
                       isActive ? 'text-sky-600' : 'text-slate-400'
                     }`}
                   />
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
                 <ChevronRight
-                  className={`w-4 h-4 transition ${
+                  className={`w-4 h-4 shrink-0 transition ${
                     isActive ? 'text-sky-500 opacity-100' : 'text-slate-300 opacity-60'
                   }`}
                 />
@@ -304,15 +356,18 @@ export default function App() {
           })}
         </nav>
 
-        {/* Bottom Cluster/Block Quick Info */}
-        <div className="p-4 border-t border-slate-100">
-          <div className="p-3 rounded-xl bg-gradient-to-r from-sky-50 to-amber-50 border border-sky-100/80">
-            <div className="text-[11px] font-bold text-slate-500">संकुल / विकासखंड</div>
+        {/* Bottom Last Synced & Cluster Info */}
+        <div className="p-3.5 border-t border-slate-100 space-y-2">
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px]">
+            <div className="font-bold text-slate-500">Last Synced:</div>
+            <div className="font-mono font-bold text-slate-800 mt-0.5">
+              {formatSyncTimestamp(state.syncMeta.lastSyncedAt)}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-gradient-to-r from-sky-50 to-amber-50 border border-sky-100/80">
+            <div className="text-[10px] font-bold text-slate-500">संकुल / विकासखंड</div>
             <div className="text-xs font-extrabold text-slate-800 truncate mt-0.5">
               {state.school.cluster} • {state.school.block}
-            </div>
-            <div className="text-[11px] text-slate-500 truncate">
-              जिला: {state.school.district}
             </div>
           </div>
         </div>
@@ -322,71 +377,80 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean White Top Header (Hidden on Print) */}
         <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200/80">
-          <div className="px-3.5 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-3">
-            {/* Left Greeting / Mobile Brand */}
+          <div className="px-3 sm:px-5 py-2 sm:py-0 sm:min-h-[68px] flex flex-wrap items-center justify-between gap-2">
+            {/* Left Mobile Brand + Online/Offline Status Dot */}
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="lg:hidden w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-0.5">
+              <div className="lg:hidden w-9 h-9 rounded-xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-0.5">
                 <BrandLogo className="w-full h-full" />
               </div>
-              <div className="min-w-0">
-                <p className="hidden sm:block text-sm font-bold text-slate-700 truncate">
-                  स्मार्ट पाठशाला परीक्षा पोर्टल में आपका स्वागत है
-                </p>
-                <p className="sm:hidden font-extrabold text-sm text-slate-900 truncate leading-tight">
-                  {state.school.schoolName}
-                </p>
-                <p className="sm:hidden text-[11px] text-slate-500 truncate">
-                  संकुल: {state.school.cluster} • {state.school.block}
+
+              {/* Online (Green Dot) / Offline (Red Dot) Status Pill */}
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-extrabold shrink-0 ${
+                  isOnline
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                  }`}
+                />
+                {isOnline ? 'Online' : 'Offline'}
+              </span>
+
+              <div className="hidden xl:block min-w-0">
+                <p className="text-xs font-bold text-slate-600 truncate">
+                  Last Synced:{' '}
+                  <span className="font-mono text-slate-900">
+                    {formatSyncTimestamp(state.syncMeta.lastSyncedAt)}
+                  </span>
                 </p>
               </div>
             </div>
 
-            {/* Right Status, Install Button & School Profile Pill */}
-            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-              {/* Live Offline Ready Badge */}
-              <span
-                title={
-                  swStatus === 'ready'
-                    ? 'Service Worker + IndexedDB सक्रिय — अब बिना इंटरनेट के भी ऐप चलेगा'
-                    : swStatus === 'dev'
-                      ? 'Development मोड: ऑफलाइन टेस्ट करने के लिए "npm run build" और "npm run preview" चलाएं'
-                      : 'ऑफलाइन कैश तैयार हो रहा है...'
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-bold ${
-                  swStatus === 'ready'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : 'bg-amber-50 border-amber-200 text-amber-700'
+            {/* Right Cloud Sync CTA, Install Button & School Profile */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Prominent Sync to Cloud Button with Pending Badge */}
+              <button
+                type="button"
+                onClick={handleCloudSync}
+                disabled={isSyncing}
+                title={`Last Synced: ${formatSyncTimestamp(state.syncMeta.lastSyncedAt)}`}
+                className={`relative min-h-[40px] px-3 sm:px-4 py-1.5 rounded-xl font-extrabold text-xs sm:text-sm flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-60 ${
+                  hasPendingSync
+                    ? 'bg-sky-600 hover:bg-sky-700 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 }`}
               >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    swStatus === 'ready' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-                  }`}
-                />
+                {isSyncing ? (
+                  <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <CloudUpload className="w-4 h-4 shrink-0" />
+                )}
                 <span className="hidden sm:inline">
-                  {swStatus === 'dev'
-                    ? 'Dev मोड'
-                    : swStatus === 'ready'
-                      ? isOnline
-                        ? 'ऑफलाइन तैयार'
-                        : 'ऑफलाइन मोड'
-                      : 'कैश लोड...'}
+                  {isSyncing ? 'सिंक हो रहा है...' : 'डेटा ऑनलाइन सिंक करें'}
                 </span>
                 <span className="sm:hidden">
-                  {swStatus === 'ready' ? 'ऑफलाइन' : 'Dev'}
+                  {isSyncing ? 'सिंक...' : 'सिंक करें'}
                 </span>
-              </span>
+                {hasPendingSync && !isSyncing && (
+                  <span className="ml-0.5 px-1.5 py-0.5 rounded-md bg-amber-300 text-amber-950 text-[10px] font-extrabold leading-none">
+                    Pending
+                  </span>
+                )}
+              </button>
 
               {/* Install App CTA */}
               {!isStandalone && (
                 <button
                   type="button"
                   onClick={handleInstallApp}
-                  className="min-h-[38px] px-3 py-1.5 rounded-full bg-sky-500 hover:bg-sky-600 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                  className="min-h-[40px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1 shadow-xs transition cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden md:inline">ऐप इंस्टॉल करें</span>
-                  <span className="md:hidden">इंस्टॉल</span>
+                  <span className="hidden md:inline">ऐप इंस्टॉल</span>
                 </button>
               )}
 
@@ -394,7 +458,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('settings')}
-                className="hidden md:flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition cursor-pointer max-w-[260px]"
+                className="hidden lg:flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 transition cursor-pointer max-w-[220px]"
               >
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shrink-0">
                   <School className="w-4 h-4" />
@@ -410,10 +474,61 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* Compact Mobile Last-Synced Strip */}
+          <div className="xl:hidden px-3.5 py-1 bg-slate-50/90 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600">
+            <span className="truncate font-semibold max-w-[55%]">
+              {state.school.schoolName}
+            </span>
+            <span className="font-mono font-bold shrink-0">
+              Last Synced: {formatSyncTimestamp(state.syncMeta.lastSyncedAt)}
+            </span>
+          </div>
         </header>
 
         {/* Main Content Area */}
-        <main className="flex-1 min-w-0 p-3.5 sm:p-6 pb-24 lg:pb-8 max-w-[1400px] w-full mx-auto print:p-0 print:max-w-none">
+        <main className="flex-1 min-w-0 p-3.5 sm:p-6 pb-24 lg:pb-8 max-w-[1400px] w-full mx-auto print:p-0 print:max-w-none space-y-4">
+          {/* Cloud Sync Feedback Banner */}
+          {syncNotice && (
+            <div
+              className={`no-print p-3.5 rounded-2xl border text-xs sm:text-sm font-bold flex flex-wrap items-center justify-between gap-2 shadow-xs ${
+                syncNotice.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                  : 'bg-rose-50 border-rose-300 text-rose-900'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {syncNotice.type === 'success' ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+                )}
+                <span>{syncNotice.text}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {syncNotice.goToSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('settings');
+                      setSyncNotice(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    सेटिंग्स खोलें
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSyncNotice(null)}
+                  className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'dashboard' && (
             <Dashboard
               school={state.school}
@@ -462,12 +577,15 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'admin' && <AdminDashboard />}
+
           {activeTab === 'settings' && (
             <SettingsBackup
               school={state.school}
               settings={state.settings}
               students={state.students}
               marks={state.marks}
+              syncMeta={state.syncMeta}
               onUpdateSchool={handleUpdateSchool}
               onUpdateSettings={handleUpdateSettings}
               onRestoreState={handleRestoreState}
@@ -478,9 +596,9 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (with iPhone safe-area padding) */}
+      {/* Mobile Bottom Navigation Bar (7 compact tabs + iPhone safe-area padding) */}
       <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]">
-        <div className="grid grid-cols-6">
+        <div className="grid grid-cols-7">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -489,15 +607,15 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center py-2.5 px-1 text-[10px] font-bold transition cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center py-2 px-0.5 text-[9px] font-bold transition cursor-pointer ${
                   isActive ? 'text-sky-600' : 'text-slate-500'
                 }`}
               >
                 {isActive && (
-                  <span className="absolute top-0 left-3 right-3 h-0.5 rounded-b-full bg-sky-500" />
+                  <span className="absolute top-0 left-2 right-2 h-0.5 rounded-b-full bg-sky-500" />
                 )}
                 <Icon
-                  className={`w-5 h-5 mb-0.5 ${
+                  className={`w-4 h-4 mb-0.5 ${
                     isActive ? 'text-sky-600' : 'text-slate-400'
                   }`}
                 />

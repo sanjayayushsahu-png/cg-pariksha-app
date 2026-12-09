@@ -28,6 +28,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [schoolName, setSchoolName] = useState(
     initialSchool.schoolName || 'शासकीय पूर्व माध्यमिक शाला मोहतरा'
   );
+  const [udiseCode, setUdiseCode] = useState(initialSchool.udiseCode || '');
   const [session, setSession] = useState(initialSchool.session || '2025-26');
   const [loadDemo, setLoadDemo] = useState(false);
   const [error, setError] = useState('');
@@ -45,7 +46,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
         cluster: cluster.trim(),
         schoolName: schoolName.trim(),
         session: session.trim() || '2025-26',
-        udiseCode: '',
+        udiseCode: udiseCode.trim(),
         setupCompleted: true,
       },
       loadDemo
@@ -185,6 +186,20 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 required
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold text-slate-700 mb-1.5">
+              5. यूडाइस कोड (UDISE Code — ऑनलाइन क्लाउड सिंक हेतु आवश्यक)
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={udiseCode}
+              onChange={(e) => setUdiseCode(e.target.value)}
+              placeholder="11 अंकों का UDISE कोड (जैसे: 22230401201)"
+              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+            />
           </div>
 
           <label className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer hover:bg-amber-100/70 transition">

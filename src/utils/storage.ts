@@ -6,6 +6,7 @@ import {
   MarksStore,
   SchoolProfile,
   Student,
+  SyncMeta,
 } from '../types';
 import { SAJA_CLUSTERS } from '../data/sajaClusters';
 import { makeDuplicateKey } from './academic';
@@ -29,11 +30,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
   class3to5AnnualMax: 50,
 };
 
+export const DEFAULT_SYNC_META: SyncMeta = {
+  isSynced: false,
+  lastSyncedAt: null,
+};
+
 export interface PersistedState {
   school: SchoolProfile;
   settings: AppSettings;
   students: Student[];
   marks: MarksStore;
+  syncMeta: SyncMeta;
 }
 
 export function getInitialState(): PersistedState {
@@ -46,6 +53,7 @@ export function getInitialState(): PersistedState {
         settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
         students: Array.isArray(parsed.students) ? parsed.students : [],
         marks: parsed.marks && typeof parsed.marks === 'object' ? parsed.marks : {},
+        syncMeta: { ...DEFAULT_SYNC_META, ...(parsed.syncMeta ?? {}) },
       };
     }
   } catch {
@@ -56,6 +64,7 @@ export function getInitialState(): PersistedState {
     settings: { ...DEFAULT_SETTINGS },
     students: [],
     marks: {},
+    syncMeta: { ...DEFAULT_SYNC_META },
   };
 }
 
@@ -117,6 +126,7 @@ export async function loadFromIDBIfEmpty(): Promise<PersistedState | null> {
             settings: { ...DEFAULT_SETTINGS, ...(val.settings ?? {}) },
             students: Array.isArray(val.students) ? val.students : [],
             marks: val.marks && typeof val.marks === 'object' ? val.marks : {},
+            syncMeta: { ...DEFAULT_SYNC_META, ...(val.syncMeta ?? {}) },
           });
         } else {
           resolve(null);
@@ -288,6 +298,7 @@ export function mergeBackupStates(
       settings: current.settings,
       students: mergedStudents,
       marks: mergedMarks,
+      syncMeta: { ...current.syncMeta, isSynced: false },
     },
   };
 }
@@ -302,6 +313,7 @@ export function parseBackupSnapshot(jsonText: string): PersistedState {
     settings: { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) },
     students: data.students,
     marks: data.marks && typeof data.marks === 'object' ? data.marks : {},
+    syncMeta: { isSynced: false, lastSyncedAt: null },
   };
 }
 
