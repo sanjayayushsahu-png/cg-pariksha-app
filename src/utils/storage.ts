@@ -1,11 +1,14 @@
 import {
   AppDataSnapshot,
   AppSettings,
+  ClassNum,
+  ExamType,
   MarksStore,
   SchoolProfile,
   Student,
 } from '../types';
 import { SAJA_CLUSTERS } from '../data/sajaClusters';
+import { makeDuplicateKey } from './academic';
 
 const LS_KEY = 'cg_pariksha_app_state_v1';
 const IDB_NAME = 'CGParikshaDB';
@@ -126,14 +129,166 @@ export async function loadFromIDBIfEmpty(): Promise<PersistedState | null> {
   });
 }
 
-export function buildBackupSnapshot(state: PersistedState): AppDataSnapshot {
+export function buildBackupSnapshot(
+  state: PersistedState,
+  onlyClass?: ClassNum
+): AppDataSnapshot {
+  if (!onlyClass) {
+    return {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      school: state.school,
+      settings: state.settings,
+      students: state.students,
+      marks: state.marks,
+    };
+  }
+
+  const filteredStudents = state.students.filter((s) => s.classNum === onlyClass);
+  const idSet = new Set(filteredStudents.map((s) => s.id));
+  const filteredMarks: MarksStore = {};
+  for (const id of idSet) {
+    if (state.marks[id]) {
+      filteredMarks[id] = state.marks[id];
+    }
+  }
+
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
     school: state.school,
     settings: state.settings,
-    students: state.students,
-    marks: state.marks,
+    students: filteredStudents,
+    marks: filteredMarks,
+  };
+}
+
+export type MergeConflictStrategy = 'incoming' | 'existing';
+
+export interface MergeSummary {
+  newStudentsCount: number;
+  matchedStudentsCount: number;
+  newMarkCellsCount: number;
+  updatedMarkCellsCount: number;
+  conflictCellsCount: number;
+  classesAffected: ClassNum[];
+  mergedState: PersistedState;
+}
+
+/**
+ * Intelligently merges one or more incoming teacher JSON backups into the current state.
+ * - Matches students by ID first, then by normalized (Name + Father's Name + DOB).
+ * - Never wipes existing marks when incoming cells are blank/null.
+ * - Handles multi-teacher class-wise AND subject-wise merges cleanly.
+ */
+export function mergeBackupStates(
+  current: PersistedState,
+  incomingList: PersistedState[],
+  conflictStrategy: MergeConflictStrategy = 'incoming'
+): MergeSummary {
+  const mergedStudents: Student[] = current.students.map((s) => ({ ...s }));
+  const mergedMarks: MarksStore = JSON.parse(JSON.stringify(current.marks || {}));
+
+  const idLookup = new Map<string, Student>();
+  const keyLookup = new Map<string, Student>();
+
+  for (const s of mergedStudents) {
+    idLookup.set(s.id, s);
+    keyLookup.set(makeDuplicateKey(s.name, s.fatherName, s.dob), s);
+  }
+
+  let newStudentsCount = 0;
+  let matchedStudentsCount = 0;
+  let newMarkCellsCount = 0;
+  let updatedMarkCellsCount = 0;
+  let conflictCellsCount = 0;
+  const classesSet = new Set<ClassNum>();
+
+  for (const inc of incomingList) {
+    const idMap = new Map<string, string>(); // incomingStudentId -> targetStudentId
+
+    for (const incStu of inc.students) {
+      classesSet.add(incStu.classNum);
+      const dupKey = makeDuplicateKey(incStu.name, incStu.fatherName, incStu.dob);
+      const existing = idLookup.get(incStu.id) ?? keyLookup.get(dupKey);
+
+      if (existing) {
+        matchedStudentsCount++;
+        idMap.set(incStu.id, existing.id);
+        // Enrich missing optional fields without destroying existing data
+        if (!existing.motherName && incStu.motherName) existing.motherName = incStu.motherName;
+        if (!existing.rollNo && incStu.rollNo) existing.rollNo = incStu.rollNo;
+        if (!existing.gender && incStu.gender) existing.gender = incStu.gender;
+      } else {
+        const freshId = idLookup.has(incStu.id) ? generateId() : incStu.id;
+        const added: Student = { ...incStu, id: freshId };
+        mergedStudents.push(added);
+        idLookup.set(added.id, added);
+        keyLookup.set(dupKey, added);
+        idMap.set(incStu.id, added.id);
+        newStudentsCount++;
+      }
+    }
+
+    // Merge marks cell-by-cell (student -> exam -> subject -> written/project)
+    const incMarks = inc.marks || {};
+    for (const [incStuId, examMap] of Object.entries(incMarks)) {
+      const targetStuId = idMap.get(incStuId) ?? (idLookup.has(incStuId) ? incStuId : null);
+      if (!targetStuId || !examMap) continue;
+
+      if (!mergedMarks[targetStuId]) mergedMarks[targetStuId] = {};
+
+      for (const [examKey, subjectMap] of Object.entries(examMap)) {
+        const examType = examKey as ExamType;
+        if (!subjectMap) continue;
+        if (!mergedMarks[targetStuId][examType]) {
+          mergedMarks[targetStuId][examType] = {};
+        }
+
+        for (const [subjectId, incSubMark] of Object.entries(subjectMap)) {
+          if (!incSubMark) continue;
+          const existingSub = mergedMarks[targetStuId][examType]![subjectId] ?? {
+            written: null,
+            project: null,
+          };
+
+          const fields: ('written' | 'project')[] = ['written', 'project'];
+          for (const field of fields) {
+            const incVal = incSubMark[field];
+            const curVal = existingSub[field];
+            if (incVal === null || incVal === undefined) continue;
+
+            if (curVal === null || curVal === undefined) {
+              existingSub[field] = incVal;
+              newMarkCellsCount++;
+            } else if (curVal !== incVal) {
+              conflictCellsCount++;
+              if (conflictStrategy === 'incoming') {
+                existingSub[field] = incVal;
+                updatedMarkCellsCount++;
+              }
+            }
+          }
+
+          mergedMarks[targetStuId][examType]![subjectId] = existingSub;
+        }
+      }
+    }
+  }
+
+  return {
+    newStudentsCount,
+    matchedStudentsCount,
+    newMarkCellsCount,
+    updatedMarkCellsCount,
+    conflictCellsCount,
+    classesAffected: Array.from(classesSet).sort((a, b) => a - b),
+    mergedState: {
+      school: current.school,
+      settings: current.settings,
+      students: mergedStudents,
+      marks: mergedMarks,
+    },
   };
 }
 

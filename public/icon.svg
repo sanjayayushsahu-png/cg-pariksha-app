@@ -1,7 +1,75 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#1e3a8a"/>
-  <path d="M256 124L72 208l184 84 184-84-184-84z" fill="#fbbf24"/>
-  <path d="M132 252v92c0 36 56 64 124 64s124-28 124-64v-92l-124 56-124-56z" fill="#ffffff"/>
-  <rect x="404" y="218" width="20" height="122" rx="10" fill="#fbbf24"/>
-  <circle cx="414" cy="352" r="18" fill="#fbbf24"/>
+  <defs>
+    <linearGradient id="ssGrad1" x1="15%" y1="88%" x2="88%" y2="12%">
+      <stop offset="0%" stop-color="#3563F5"/>
+      <stop offset="28%" stop-color="#B06BF5"/>
+      <stop offset="56%" stop-color="#FF6FA5"/>
+      <stop offset="82%" stop-color="#F6C46A"/>
+      <stop offset="100%" stop-color="#D4E14F"/>
+    </linearGradient>
+    <linearGradient id="ssGrad2" x1="12%" y1="88%" x2="88%" y2="16%">
+      <stop offset="0%" stop-color="#2D5CF2"/>
+      <stop offset="32%" stop-color="#769CF8"/>
+      <stop offset="58%" stop-color="#EA6CD0"/>
+      <stop offset="84%" stop-color="#F59E3D"/>
+      <stop offset="100%" stop-color="#C8C32E"/>
+    </linearGradient>
+    <linearGradient id="ssOverlapBL" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2F59F0"/>
+      <stop offset="100%" stop-color="#6B5CF0"/>
+    </linearGradient>
+    <linearGradient id="ssOverlapTR" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E87C44"/>
+      <stop offset="100%" stop-color="#C9BE30"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Clean White Rounded App Icon Background -->
+  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
+
+  <!-- Left / Upper Flowing S Ribbon -->
+  <path
+    d="M 100 330
+       C 146 330, 174 302, 174 252
+       L 174 224
+       C 174 146, 226 98, 306 98
+       L 404 98
+       L 404 166
+       L 308 166
+       C 264 166, 240 190, 240 232
+       L 240 258
+       C 240 342, 184 398, 100 398
+       Z"
+    fill="url(#ssGrad1)"
+    opacity="0.92"
+  />
+
+  <!-- Right / Lower Flowing S Ribbon -->
+  <path
+    d="M 100 330
+       L 206 330
+       C 250 330, 274 306, 274 264
+       L 274 238
+       C 274 154, 330 98, 412 98
+       L 412 166
+       C 366 166, 340 192, 340 242
+       L 340 272
+       C 340 350, 288 398, 208 398
+       L 100 398
+       Z"
+    fill="url(#ssGrad2)"
+    opacity="0.88"
+  />
+
+  <!-- Crisp Translucent Overlap Accents (Bottom-Left & Top-Right) -->
+  <path
+    d="M 100 330 L 210 330 C 188 372, 148 398, 100 398 Z"
+    fill="url(#ssOverlapBL)"
+    opacity="0.62"
+  />
+  <path
+    d="M 304 166 L 412 166 L 412 98 C 362 98, 326 124, 304 166 Z"
+    fill="url(#ssOverlapTR)"
+    opacity="0.62"
+  />
 </svg>

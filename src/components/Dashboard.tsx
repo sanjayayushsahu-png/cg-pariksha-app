@@ -24,13 +24,13 @@ import {
   MapPin,
   Building2,
   WifiOff,
-  GraduationCap,
   Layers,
   CheckCircle2,
   BarChart3,
   Sparkles,
   BookOpen,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 interface DashboardProps {
   school: SchoolProfile;
@@ -173,13 +173,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
 
           {/* Circular White School Crest Emblem (Right Side) */}
-          <div className="hidden sm:flex shrink-0 items-center justify-center w-24 h-24 rounded-full bg-white/95 shadow-xl border-4 border-white/60">
-            <div className="w-20 h-20 rounded-full border-2 border-dashed border-sky-500/60 flex flex-col items-center justify-center text-center p-1">
-              <GraduationCap className="w-8 h-8 text-sky-600" />
-              <span className="text-[9px] font-extrabold text-amber-600 leading-tight mt-0.5">
-                स्मार्ट शाला
-              </span>
-            </div>
+          <div className="hidden sm:flex shrink-0 items-center justify-center w-24 h-24 rounded-full bg-white shadow-xl border-4 border-white/70 p-2 overflow-hidden">
+            <BrandLogo className="w-full h-full rounded-full" />
           </div>
         </div>
       </div>

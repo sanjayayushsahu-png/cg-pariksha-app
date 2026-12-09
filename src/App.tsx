@@ -21,6 +21,7 @@ import { GoshwaraReport } from './components/GoshwaraReport';
 import { ReportCardView } from './components/ReportCardView';
 import { SettingsBackup } from './components/SettingsBackup';
 import { InstallGuideModal } from './components/InstallGuideModal';
+import { BrandLogo } from './components/BrandLogo';
 import {
   LayoutDashboard,
   Users,
@@ -253,8 +254,8 @@ export default function App() {
       <aside className="no-print hidden lg:flex flex-col w-64 shrink-0 bg-white border-r border-slate-200/80 sticky top-0 h-screen">
         {/* Brand Logo */}
         <div className="h-18 px-5 flex items-center gap-3 border-b border-slate-100">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-sm shrink-0">
-            <BookOpenCheck className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-0.5">
+            <BrandLogo className="w-full h-full" />
           </div>
           <div className="leading-tight">
             <div className="font-extrabold text-slate-900 text-base tracking-tight">
@@ -324,8 +325,8 @@ export default function App() {
           <div className="px-3.5 sm:px-6 h-16 sm:h-18 flex items-center justify-between gap-3">
             {/* Left Greeting / Mobile Brand */}
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="lg:hidden w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-xs shrink-0">
-                <BookOpenCheck className="w-5 h-5" />
+              <div className="lg:hidden w-10 h-10 rounded-xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-0.5">
+                <BrandLogo className="w-full h-full" />
               </div>
               <div className="min-w-0">
                 <p className="hidden sm:block text-sm font-bold text-slate-700 truncate">

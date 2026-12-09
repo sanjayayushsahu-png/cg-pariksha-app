@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { SchoolProfile } from '../types';
 import { ClusterSelect } from './ClusterSelect';
+import { BrandLogo } from './BrandLogo';
 import {
   GraduationCap,
   MapPin,
@@ -62,8 +63,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               'linear-gradient(112deg, #0E5FA8 0%, #1B82D1 58%, #D99B1E 84%, #F2BE36 100%)',
           }}
         >
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-white/95 shadow-lg mb-3">
-            <GraduationCap className="w-9 h-9 text-sky-600" />
+          <div className="inline-flex items-center justify-center w-18 h-18 rounded-2xl bg-white shadow-lg mb-3 p-1.5 overflow-hidden">
+            <BrandLogo className="w-full h-full" />
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight drop-shadow-xs">
             स्मार्ट पाठशाला — परीक्षा पोर्टल
