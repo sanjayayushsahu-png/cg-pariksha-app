@@ -162,3 +162,29 @@ export async function fetchAllSyncedSchools(): Promise<FetchSchoolsResult> {
     };
   }
 }
+
+/**
+ * Deletes a synced school record by ID (used by Block/Cluster Admin to remove test/duplicate session rows).
+ */
+export async function deleteSyncedSchoolRecord(
+  id: string
+): Promise<{ ok: boolean; message?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कॉन्फ़िगर नहीं है।' };
+  }
+  try {
+    const { error } = await supabase
+      .from('school_exam_sync')
+      .delete()
+      .eq('id', id);
+    if (error) {
+      return { ok: false, message: `रिकॉर्ड हटाने में त्रुटि: ${error.message}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'रिकॉर्ड हटाने में त्रुटि हुई।',
+    };
+  }
+}

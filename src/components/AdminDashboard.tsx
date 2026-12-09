@@ -16,7 +16,11 @@ import {
   GRADE_SCALE,
 } from '../utils/academic';
 import { DEFAULT_SETTINGS } from '../utils/storage';
-import { fetchAllSyncedSchools, formatSyncTimestamp } from '../utils/cloudSync';
+import {
+  deleteSyncedSchoolRecord,
+  fetchAllSyncedSchools,
+  formatSyncTimestamp,
+} from '../utils/cloudSync';
 import {
   ShieldCheck,
   Lock,
@@ -28,6 +32,7 @@ import {
   Award,
   AlertCircle,
   LogOut,
+  Trash2,
 } from 'lucide-react';
 
 type AdminExamFilter = ExamType | 'consolidated';
@@ -55,6 +60,7 @@ export const AdminDashboard: React.FC = () => {
   const [hasFetchedOnce, setHasFetchedOnce] = useState(false);
 
   // Filters
+  const [selectedSession, setSelectedSession] = useState<string>('all');
   const [selectedCluster, setSelectedCluster] = useState<string>('all');
   const [selectedSchoolUdise, setSelectedSchoolUdise] = useState<string>('all');
   const [selectedClass, setSelectedClass] = useState<ClassNum | 'all'>('all');
@@ -82,25 +88,61 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
     setRecords(res.records);
+    // Auto-select the latest academic session so a school is never double-counted across sessions
+    const sessions = Array.from(
+      new Set(res.records.map((r) => r.academic_session).filter(Boolean))
+    ).sort((a, b) => b.localeCompare(a));
+    if (sessions.length > 0 && selectedSession === 'all') {
+      setSelectedSession(sessions[0]);
+    }
   };
+
+  const handleDeleteRecord = async (record: CloudSchoolRecord) => {
+    if (
+      !window.confirm(
+        `क्या आप "${record.school_name}" (UDISE: ${record.udise_code}, सत्र: ${record.academic_session}) का क्लाउड रिकॉर्ड हटाना चाहते हैं?`
+      )
+    ) {
+      return;
+    }
+    const res = await deleteSyncedSchoolRecord(record.id);
+    if (!res.ok) {
+      setStatusError(res.message ?? 'रिकॉर्ड हटाने में त्रुटि हुई।');
+      return;
+    }
+    setRecords((prev) => prev.filter((r) => r.id !== record.id));
+  };
+
+  const sessionOptions = useMemo(() => {
+    const set = new Set<string>();
+    records.forEach((r) => {
+      if (r.academic_session) set.add(r.academic_session);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [records]);
+
+  const sessionFilteredRecords = useMemo(() => {
+    if (selectedSession === 'all') return records;
+    return records.filter((r) => r.academic_session === selectedSession);
+  }, [records, selectedSession]);
 
   const clusterOptions = useMemo(() => {
     const set = new Set<string>();
-    records.forEach((r) => {
+    sessionFilteredRecords.forEach((r) => {
       if (r.cluster) set.add(r.cluster);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'hi'));
-  }, [records]);
+  }, [sessionFilteredRecords]);
 
   const schoolOptions = useMemo(() => {
-    return records.filter(
+    return sessionFilteredRecords.filter(
       (r) => selectedCluster === 'all' || r.cluster === selectedCluster
     );
-  }, [records, selectedCluster]);
+  }, [sessionFilteredRecords, selectedCluster]);
 
-  // Compute gradation per synced school applying cluster, school, class, exam filters
+  // Compute gradation per synced school applying session, cluster, school, class, exam filters
   const gradationRows = useMemo<SchoolGradationRow[]>(() => {
-    const filteredRecords = records.filter((r) => {
+    const filteredRecords = sessionFilteredRecords.filter((r) => {
       if (selectedCluster !== 'all' && r.cluster !== selectedCluster) return false;
       if (selectedSchoolUdise !== 'all' && r.udise_code !== selectedSchoolUdise) return false;
       return true;
@@ -405,7 +447,27 @@ export const AdminDashboard: React.FC = () => {
         </div>
 
         {/* Multi-Level Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-slate-100">
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 mb-1">
+              शैक्षणिक सत्र (Session)
+            </label>
+            <select
+              value={selectedSession}
+              onChange={(e) => {
+                setSelectedSession(e.target.value);
+                setSelectedSchoolUdise('all');
+              }}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
+            >
+              {sessionOptions.map((sess) => (
+                <option key={sess} value={sess}>
+                  सत्र {sess}
+                </option>
+              ))}
+              <option value="all">सभी सत्र</option>
+            </select>
+          </div>
           <div>
             <label className="block text-[11px] font-bold text-slate-500 mb-1">
               संकुल फ़िल्टर (Cluster)
@@ -570,6 +632,7 @@ export const AdminDashboard: React.FC = () => {
                     </th>
                   ))}
                   <th className="px-2 py-3 font-extrabold">अंतिम सिंक</th>
+                  <th className="px-2 py-3 font-extrabold">हटाएं</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -600,6 +663,16 @@ export const AdminDashboard: React.FC = () => {
                     <td className="px-2 py-2.5 font-mono text-[10px] text-slate-500 whitespace-nowrap">
                       {formatSyncTimestamp(row.record.updated_at)}
                     </td>
+                    <td className="px-2 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRecord(row.record)}
+                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
+                        title="यह रिकॉर्ड क्लाउड से हटाएं"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
                   </tr>
                 ))}
 
@@ -616,7 +689,7 @@ export const AdminDashboard: React.FC = () => {
                       {blockTotals.grades[g.grade] || 0}
                     </td>
                   ))}
-                  <td className="px-2 py-3 text-emerald-700">
+                  <td colSpan={2} className="px-2 py-3 text-emerald-700">
                     उत्तीर्ण: {blockTotals.passPct}%
                   </td>
                 </tr>

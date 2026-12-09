@@ -484,6 +484,35 @@ export default function App() {
               Last Synced: {formatSyncTimestamp(state.syncMeta.lastSyncedAt)}
             </span>
           </div>
+
+          {/* Mobile Sticky Top Navigation Bar (Zero overlap with bottom badges / gesture bars) */}
+          <nav className="lg:hidden border-t border-slate-200/80 bg-white px-2 py-1.5 overflow-x-auto">
+            <div className="flex items-center gap-1 min-w-max">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                      isActive
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isActive ? 'text-white' : 'text-slate-500'
+                      }`}
+                    />
+                    <span>{item.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
         </header>
 
         {/* Main Content Area */}
@@ -595,36 +624,6 @@ export default function App() {
           )}
         </main>
       </div>
-
-      {/* Mobile Bottom Navigation Bar (7 compact tabs + iPhone safe-area padding) */}
-      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] pb-[env(safe-area-inset-bottom)]">
-        <div className="grid grid-cols-7">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center py-2 px-0.5 text-[9px] font-bold transition cursor-pointer ${
-                  isActive ? 'text-sky-600' : 'text-slate-500'
-                }`}
-              >
-                {isActive && (
-                  <span className="absolute top-0 left-2 right-2 h-0.5 rounded-b-full bg-sky-500" />
-                )}
-                <Icon
-                  className={`w-4 h-4 mb-0.5 ${
-                    isActive ? 'text-sky-600' : 'text-slate-400'
-                  }`}
-                />
-                <span className="truncate max-w-full">{item.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
 
       {/* PWA Install Guide Modal */}
       {showInstallGuide && (
