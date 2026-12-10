@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  AdminRole,
+  AdminUser,
   AppSettings,
   ClassNum,
   CloudSchoolRecord,
@@ -17,10 +19,16 @@ import {
 } from '../utils/academic';
 import { DEFAULT_SETTINGS } from '../utils/storage';
 import {
+  authenticateAdminUser,
+  createAdminUser,
+  deleteAdminUser,
   deleteSyncedSchoolRecord,
+  fetchAdminUsers,
   fetchAllSyncedSchools,
   formatSyncTimestamp,
+  toggleAdminUserActive,
 } from '../utils/cloudSync';
+import { ClusterSelect } from './ClusterSelect';
 import {
   ShieldCheck,
   Lock,
@@ -33,6 +41,12 @@ import {
   AlertCircle,
   LogOut,
   Trash2,
+  UserPlus,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  BarChart3,
+  UserCog,
 } from 'lucide-react';
 
 type AdminExamFilter = ExamType | 'consolidated';
@@ -47,13 +61,19 @@ interface SchoolGradationRow {
   grades: Record<string, number>;
 }
 
-const ADMIN_PIN = (import.meta.env.VITE_ADMIN_PIN as string | undefined)?.trim() || '1234';
-
 export const AdminDashboard: React.FC = () => {
-  const [isUnlocked, setIsUnlocked] = useState(false);
+  // Auth state
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [loginRoleHint, setLoginRoleHint] = useState<AdminRole>('block_admin');
+  const [usernameInput, setUsernameInput] = useState('admin');
   const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
 
+  // Sub-tab inside Admin Dashboard (Block Admin gets 'reports' + 'users'; CAC gets 'reports' only)
+  const [adminSubTab, setAdminSubTab] = useState<'reports' | 'users'>('reports');
+
+  // Cloud school records
   const [records, setRecords] = useState<CloudSchoolRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [statusError, setStatusError] = useState('');
@@ -66,14 +86,45 @@ export const AdminDashboard: React.FC = () => {
   const [selectedClass, setSelectedClass] = useState<ClassNum | 'all'>('all');
   const [selectedExam, setSelectedExam] = useState<AdminExamFilter>('consolidated');
 
-  const handleUnlock = (e: React.FormEvent) => {
+  // Admin / CAC Management state (Block Admin only)
+  const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [userFormRole, setUserFormRole] = useState<AdminRole>('cac');
+  const [userFormName, setUserFormName] = useState('');
+  const [userFormMobile, setUserFormMobile] = useState('');
+  const [userFormBlock, setUserFormBlock] = useState('साजा');
+  const [userFormCluster, setUserFormCluster] = useState('मोहतरा');
+  const [userFormUsername, setUserFormUsername] = useState('');
+  const [userFormPin, setUserFormPin] = useState('');
+  const [userActionMsg, setUserActionMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [showPins, setShowPins] = useState<Record<string, boolean>>({});
+
+  const isBlockAdmin = currentUser?.role === 'block_admin';
+  const isCAC = currentUser?.role === 'cac';
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput.trim() === ADMIN_PIN) {
-      setIsUnlocked(true);
-      setPinError('');
-      setPinInput('');
+    setAuthLoading(true);
+    setAuthError('');
+    const res = await authenticateAdminUser(usernameInput, pinInput);
+    setAuthLoading(false);
+
+    if (!res.ok || !res.user) {
+      setAuthError(res.message ?? 'लॉग-इन विफल रहा।');
+      return;
+    }
+
+    setCurrentUser(res.user);
+    setPinInput('');
+    setAdminSubTab('reports');
+    // Lock cluster immediately for CAC Sub-Admin
+    if (res.user.role === 'cac') {
+      setSelectedCluster(res.user.cluster);
     } else {
-      setPinError('गलत एडमिन पिन! कृपया सही पिन दर्ज करें।');
+      setSelectedCluster('all');
     }
   };
 
@@ -88,7 +139,6 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
     setRecords(res.records);
-    // Auto-select the latest academic session so a school is never double-counted across sessions
     const sessions = Array.from(
       new Set(res.records.map((r) => r.academic_session).filter(Boolean))
     ).sort((a, b) => b.localeCompare(a));
@@ -96,6 +146,27 @@ export const AdminDashboard: React.FC = () => {
       setSelectedSession(sessions[0]);
     }
   };
+
+  const handleLoadAdminUsers = async () => {
+    setUsersLoading(true);
+    const res = await fetchAdminUsers();
+    setUsersLoading(false);
+    if (res.ok) {
+      setAdminUsers(res.users);
+    } else if (res.message) {
+      setUserActionMsg({ type: 'error', text: res.message });
+    }
+  };
+
+  // Auto-fetch school data right after login
+  useEffect(() => {
+    if (currentUser) {
+      void handleFetchCloudData();
+      if (currentUser.role === 'block_admin') {
+        void handleLoadAdminUsers();
+      }
+    }
+  }, [currentUser]);
 
   const handleDeleteRecord = async (record: CloudSchoolRecord) => {
     if (
@@ -113,18 +184,101 @@ export const AdminDashboard: React.FC = () => {
     setRecords((prev) => prev.filter((r) => r.id !== record.id));
   };
 
+  const handleCreateAdminUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserActionMsg(null);
+    if (!userFormName.trim() || !userFormUsername.trim() || !userFormPin.trim()) {
+      setUserActionMsg({
+        type: 'error',
+        text: 'कृपया नाम, यूज़रनेम और पिन सभी अनिवार्य विवरण भरें।',
+      });
+      return;
+    }
+    if (userFormRole === 'cac' && !userFormCluster.trim()) {
+      setUserActionMsg({ type: 'error', text: 'कृपया CAC के लिए संकुल चुनें।' });
+      return;
+    }
+
+    const res = await createAdminUser({
+      role: userFormRole,
+      name: userFormName,
+      mobile: userFormMobile,
+      block: userFormBlock,
+      cluster: userFormCluster,
+      username: userFormUsername,
+      pin: userFormPin,
+    });
+
+    if (!res.ok) {
+      setUserActionMsg({
+        type: 'error',
+        text: res.message ?? 'खाता बनाने में त्रुटि हुई।',
+      });
+      return;
+    }
+
+    setUserActionMsg({
+      type: 'success',
+      text: `${
+        userFormRole === 'cac'
+          ? `संकुल समन्वयक (${userFormCluster})`
+          : 'ब्लॉक एडमिन'
+      } सफलतापूर्वक जोड़ा गया! (ID: ${userFormUsername.trim().toLowerCase()})`,
+    });
+    setUserFormName('');
+    setUserFormMobile('');
+    setUserFormUsername('');
+    setUserFormPin('');
+    void handleLoadAdminUsers();
+  };
+
+  const handleToggleUserActive = async (u: AdminUser) => {
+    if (u.username === 'admin') return;
+    const res = await toggleAdminUserActive(u.id, !u.is_active);
+    if (res.ok) {
+      setAdminUsers((prev) =>
+        prev.map((item) =>
+          item.id === u.id ? { ...item, is_active: !u.is_active } : item
+        )
+      );
+    }
+  };
+
+  const handleDeleteUser = async (u: AdminUser) => {
+    if (u.username === 'admin') return;
+    if (!window.confirm(`क्या आप "${u.name}" (${u.username}) का खाता हटाना चाहते हैं?`)) {
+      return;
+    }
+    const res = await deleteAdminUser(u.id);
+    if (res.ok) {
+      setAdminUsers((prev) => prev.filter((item) => item.id !== u.id));
+      setUserActionMsg({ type: 'success', text: 'खाता हटा दिया गया।' });
+    }
+  };
+
+  // Scope records strictly to the logged-in CAC's cluster if role === 'cac'
+  const roleScopedRecords = useMemo(() => {
+    if (isCAC && currentUser?.cluster) {
+      const targetCluster = currentUser.cluster.trim().toLowerCase();
+      return records.filter(
+        (r) => (r.cluster || '').trim().toLowerCase() === targetCluster
+      );
+    }
+    return records;
+  }, [records, isCAC, currentUser]);
+
   const sessionOptions = useMemo(() => {
     const set = new Set<string>();
-    records.forEach((r) => {
+    roleScopedRecords.forEach((r) => {
       if (r.academic_session) set.add(r.academic_session);
     });
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [records]);
+  }, [roleScopedRecords]);
 
   const sessionFilteredRecords = useMemo(() => {
-    if (selectedSession === 'all') return records;
-    return records.filter((r) => r.academic_session === selectedSession);
-  }, [records, selectedSession]);
+    if (selectedSession === 'all') return roleScopedRecords;
+    return roleScopedRecords.filter((r) => r.academic_session === selectedSession);
+  }, [roleScopedRecords, selectedSession]);
 
   const clusterOptions = useMemo(() => {
     const set = new Set<string>();
@@ -136,14 +290,14 @@ export const AdminDashboard: React.FC = () => {
 
   const schoolOptions = useMemo(() => {
     return sessionFilteredRecords.filter(
-      (r) => selectedCluster === 'all' || r.cluster === selectedCluster
+      (r) => isCAC || selectedCluster === 'all' || r.cluster === selectedCluster
     );
-  }, [sessionFilteredRecords, selectedCluster]);
+  }, [sessionFilteredRecords, selectedCluster, isCAC]);
 
-  // Compute gradation per synced school applying session, cluster, school, class, exam filters
+  // Compute gradation per synced school applying role, session, cluster, school, class, exam filters
   const gradationRows = useMemo<SchoolGradationRow[]>(() => {
     const filteredRecords = sessionFilteredRecords.filter((r) => {
-      if (selectedCluster !== 'all' && r.cluster !== selectedCluster) return false;
+      if (!isCAC && selectedCluster !== 'all' && r.cluster !== selectedCluster) return false;
       if (selectedSchoolUdise !== 'all' && r.udise_code !== selectedSchoolUdise) return false;
       return true;
     });
@@ -194,10 +348,16 @@ export const AdminDashboard: React.FC = () => {
         grades,
       };
     });
-  }, [records, selectedCluster, selectedSchoolUdise, selectedClass, selectedExam]);
+  }, [
+    sessionFilteredRecords,
+    isCAC,
+    selectedCluster,
+    selectedSchoolUdise,
+    selectedClass,
+    selectedExam,
+  ]);
 
-  // Block Grand Totals across filtered rows
-  const blockTotals = useMemo(() => {
+  const totals = useMemo(() => {
     const grades: Record<string, number> = {};
     GRADE_SCALE.forEach((g) => (grades[g.grade] = 0));
 
@@ -232,7 +392,7 @@ export const AdminDashboard: React.FC = () => {
     };
   }, [gradationRows]);
 
-  const handleExportBlockExcel = () => {
+  const handleExportExcel = () => {
     if (gradationRows.length === 0) return;
 
     const examLabel =
@@ -242,7 +402,6 @@ export const AdminDashboard: React.FC = () => {
     const classLabel =
       selectedClass === 'all' ? 'सभी कक्षाएं (1-8)' : getClassLabel(selectedClass);
 
-    // Sheet 1: School-wise Consolidated Gradation
     const schoolSheetRows = gradationRows.map((row, idx) => {
       const out: Record<string, string | number> = {
         'क्र.': idx + 1,
@@ -271,430 +430,840 @@ export const AdminDashboard: React.FC = () => {
       return out;
     });
 
-    // Append Block Grand Total row
     const totalRow: Record<string, string | number> = {
       'क्र.': '',
       'जिला': '',
-      'विकासखंड': 'महायोग (Block Total)',
-      'संकुल': `${clusterOptions.length} संकुल`,
+      'विकासखंड': isCAC ? `संकुल महायोग (${currentUser?.cluster})` : 'विकासखंड महायोग',
+      'संकुल': isCAC ? currentUser?.cluster || '' : `${clusterOptions.length} संकुल`,
       'स्कूल का नाम': `${gradationRows.length} स्कूल`,
       'UDISE कोड': '',
-      'सत्र': '',
+      'सत्र': selectedSession === 'all' ? 'सभी सत्र' : selectedSession,
       'कक्षा फ़िल्टर': classLabel,
       'परीक्षा': examLabel,
-      'कुल छात्र': blockTotals.totalStudents,
-      'बालक': blockTotals.totalBoys,
-      'बालिका': blockTotals.totalGirls,
-      'मूल्यांकित': blockTotals.totalEvaluated,
+      'कुल छात्र': totals.totalStudents,
+      'बालक': totals.totalBoys,
+      'बालिका': totals.totalGirls,
+      'मूल्यांकित': totals.totalEvaluated,
     };
     GRADE_SCALE.forEach((g) => {
-      totalRow[`ग्रेड ${g.grade}`] = blockTotals.grades[g.grade] || 0;
+      totalRow[`ग्रेड ${g.grade}`] = totals.grades[g.grade] || 0;
     });
-    totalRow['उत्तीर्ण (A+ से D)'] = blockTotals.totalPassed;
-    totalRow['उत्तीर्ण %'] = Number(blockTotals.passPct);
+    totalRow['उत्तीर्ण (A+ से D)'] = totals.totalPassed;
+    totalRow['उत्तीर्ण %'] = Number(totals.passPct);
     totalRow['अंतिम सिंक'] = '';
     schoolSheetRows.push(totalRow);
 
-    // Sheet 2: Cluster-wise Aggregated Summary
-    const clusterMap = new Map<
-      string,
-      { schools: number; students: number; evaluated: number; passed: number; grades: Record<string, number> }
-    >();
-    gradationRows.forEach((row) => {
-      const cName = row.record.cluster || 'अन्य';
-      if (!clusterMap.has(cName)) {
-        const gInit: Record<string, number> = {};
-        GRADE_SCALE.forEach((g) => (gInit[g.grade] = 0));
-        clusterMap.set(cName, {
-          schools: 0,
-          students: 0,
-          evaluated: 0,
-          passed: 0,
-          grades: gInit,
-        });
-      }
-      const entry = clusterMap.get(cName)!;
-      entry.schools += 1;
-      entry.students += row.studentCount;
-      entry.evaluated += row.evaluatedCount;
-      entry.passed += row.passedCount;
-      GRADE_SCALE.forEach((g) => {
-        entry.grades[g.grade] += row.grades[g.grade] || 0;
-      });
-    });
-
-    const clusterSheetRows = Array.from(clusterMap.entries()).map(([cluster, st], idx) => {
-      const out: Record<string, string | number> = {
-        'क्र.': idx + 1,
-        'संकुल का नाम': cluster,
-        'सिंक किए गए स्कूल': st.schools,
-        'कुल विद्यार्थी': st.students,
-        'मूल्यांकित': st.evaluated,
-      };
-      GRADE_SCALE.forEach((g) => {
-        out[`ग्रेड ${g.grade}`] = st.grades[g.grade] || 0;
-      });
-      out['उत्तीर्ण %'] =
-        st.evaluated > 0 ? Number(((st.passed / st.evaluated) * 100).toFixed(2)) : 0;
-      return out;
-    });
-
     const wb = XLSX.utils.book_new();
     const wsSchools = XLSX.utils.json_to_sheet(schoolSheetRows);
-    const wsClusters = XLSX.utils.json_to_sheet(clusterSheetRows);
     XLSX.utils.book_append_sheet(wb, wsSchools, 'स्कूल_वार_ग्रेडेशन');
-    XLSX.utils.book_append_sheet(wb, wsClusters, 'संकुल_वार_सारांश');
+
+    // For Block Admin, also include Sheet 2: Cluster-wise Summary
+    if (isBlockAdmin) {
+      const clusterMap = new Map<
+        string,
+        {
+          schools: number;
+          students: number;
+          evaluated: number;
+          passed: number;
+          grades: Record<string, number>;
+        }
+      >();
+      gradationRows.forEach((row) => {
+        const cName = row.record.cluster || 'अन्य';
+        if (!clusterMap.has(cName)) {
+          const gInit: Record<string, number> = {};
+          GRADE_SCALE.forEach((g) => (gInit[g.grade] = 0));
+          clusterMap.set(cName, {
+            schools: 0,
+            students: 0,
+            evaluated: 0,
+            passed: 0,
+            grades: gInit,
+          });
+        }
+        const entry = clusterMap.get(cName)!;
+        entry.schools += 1;
+        entry.students += row.studentCount;
+        entry.evaluated += row.evaluatedCount;
+        entry.passed += row.passedCount;
+        GRADE_SCALE.forEach((g) => {
+          entry.grades[g.grade] += row.grades[g.grade] || 0;
+        });
+      });
+
+      const clusterSheetRows = Array.from(clusterMap.entries()).map(([cluster, st], idx) => {
+        const out: Record<string, string | number> = {
+          'क्र.': idx + 1,
+          'संकुल का नाम': cluster,
+          'सिंक किए गए स्कूल': st.schools,
+          'कुल विद्यार्थी': st.students,
+          'मूल्यांकित': st.evaluated,
+        };
+        GRADE_SCALE.forEach((g) => {
+          out[`ग्रेड ${g.grade}`] = st.grades[g.grade] || 0;
+        });
+        out['उत्तीर्ण %'] =
+          st.evaluated > 0 ? Number(((st.passed / st.evaluated) * 100).toFixed(2)) : 0;
+        return out;
+      });
+
+      const wsClusters = XLSX.utils.json_to_sheet(clusterSheetRows);
+      XLSX.utils.book_append_sheet(wb, wsClusters, 'संकुल_वार_सारांश');
+    }
 
     const dateStr = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `विकासखंड_समेकित_ग्रेडेशन_रिपोर्ट_${dateStr}.xlsx`);
+    const fileName = isCAC
+      ? `संकुल_${currentUser?.cluster || 'CAC'}_ग्रेडेशन_रिपोर्ट_${dateStr}.xlsx`
+      : `विकासखंड_समेकित_ग्रेडेशन_रिपोर्ट_${dateStr}.xlsx`;
+    XLSX.writeFile(wb, fileName);
   };
 
-  /* ================= PIN LOCK SCREEN ================= */
-  if (!isUnlocked) {
+  /* ================= ROLE-BASED LOGIN SCREEN ================= */
+  if (!currentUser) {
     return (
-      <div className="max-w-md mx-auto mt-6 bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm text-center space-y-5">
-        <div className="w-16 h-16 rounded-2xl bg-sky-50 border border-sky-200 text-sky-600 flex items-center justify-center mx-auto">
-          <Lock className="w-8 h-8" />
-        </div>
-        <div>
+      <div className="max-w-md mx-auto mt-4 bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-5">
+        <div className="text-center">
+          <div className="w-16 h-16 rounded-2xl bg-sky-50 border border-sky-200 text-sky-600 flex items-center justify-center mx-auto mb-3">
+            <Lock className="w-8 h-8" />
+          </div>
           <h2 className="text-xl font-extrabold text-slate-900">
-            ब्लॉक / संकुल एडमिन डैशबोर्ड
+            ब्लॉक एडमिन / संकुल (CAC) लॉग-इन
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            यह मास्टर रिपोर्ट अनुभाग BEO / BRC / CAC अधिकारियों के लिए पिन-सुरक्षित है।
+            विकासखंड अधिकारी (BEO/BRC) सभी स्कूलों की और संकुल समन्वयक (CAC) अपने संकुल की रिपोर्ट देख सकते हैं
           </p>
         </div>
 
-        <form onSubmit={handleUnlock} className="space-y-4">
-          {pinError && (
+        {/* Role Selector Tabs */}
+        <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setLoginRoleHint('block_admin');
+              setUsernameInput('admin');
+              setAuthError('');
+            }}
+            className={`min-h-[42px] rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+              loginRoleHint === 'block_admin'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            ब्लॉक एडमिन (BRC)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setLoginRoleHint('cac');
+              setUsernameInput('');
+              setAuthError('');
+            }}
+            className={`min-h-[42px] rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
+              loginRoleHint === 'cac'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            संकुल सब-एडमिन (CAC)
+          </button>
+        </div>
+
+        <form onSubmit={handleLogin} className="space-y-4">
+          {authError && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
-              {pinError}
+              {authError}
             </div>
           )}
 
-          <input
-            type="password"
-            inputMode="numeric"
-            value={pinInput}
-            onChange={(e) => setPinInput(e.target.value)}
-            placeholder="एडमिन पिन दर्ज करें (डिफ़ॉल्ट: 1234)"
-            className="w-full min-h-[48px] px-4 py-3 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-center text-lg font-extrabold tracking-widest outline-none"
-            required
-          />
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              यूज़रनेम / लॉग-इन आईडी (Username)
+            </label>
+            <input
+              type="text"
+              value={usernameInput}
+              onChange={(e) => setUsernameInput(e.target.value)}
+              placeholder={
+                loginRoleHint === 'block_admin'
+                  ? 'जैसे: admin'
+                  : 'जैसे: cac_mohtara या मोबाइल नंबर'
+              }
+              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-base font-bold outline-none"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              पिन / पासवर्ड (PIN)
+            </label>
+            <input
+              type="password"
+              inputMode="numeric"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder={
+                loginRoleHint === 'block_admin'
+                  ? 'पिन दर्ज करें (डिफ़ॉल्ट: 1234)'
+                  : 'ब्लॉक एडमिन द्वारा दिया गया पिन'
+              }
+              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-base font-extrabold tracking-widest outline-none"
+              required
+            />
+          </div>
 
           <button
             type="submit"
-            className="w-full min-h-[48px] py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            disabled={authLoading}
+            className="w-full min-h-[48px] py-3 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-sm cursor-pointer"
           >
             <ShieldCheck className="w-5 h-5" />
-            अनलॉक करें (Open Master View)
+            {authLoading ? 'जाँच हो रही है...' : 'लॉग-इन करें'}
           </button>
+
+          {loginRoleHint === 'block_admin' ? (
+            <p className="text-[11px] text-center text-slate-500">
+              डिफ़ॉल्ट ब्लॉक एडमिन — यूज़रनेम: <strong>admin</strong> | पिन: <strong>1234</strong>
+            </p>
+          ) : (
+            <p className="text-[11px] text-center text-slate-500">
+              CAC लॉग-इन आईडी व पिन ब्लॉक एडमिन द्वारा "CAC प्रबंधन" से बनाए जाते हैं।
+            </p>
+          )}
         </form>
       </div>
     );
   }
 
-  /* ================= UNLOCKED MASTER VIEW ================= */
+  /* ================= LOGGED-IN DASHBOARD (BLOCK ADMIN OR CAC) ================= */
   return (
     <div className="space-y-5">
-      {/* Top Action Header */}
+      {/* Top Role Header & Switcher */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
+          <div className="flex items-center gap-3">
+            <span
+              className={`w-11 h-11 rounded-xl text-white flex items-center justify-center shrink-0 ${
+                isBlockAdmin ? 'bg-sky-600' : 'bg-amber-500'
+              }`}
+            >
+              <ShieldCheck className="w-6 h-6" />
             </span>
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900">
-                ब्लॉक / संकुल एडमिन मास्टर रिपोर्ट
-              </h2>
-              <p className="text-xs text-slate-500">
-                Supabase क्लाउड (`school_exam_sync`) से सभी सिंक किए गए स्कूलों का समेकित विश्लेषण
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base sm:text-xl font-extrabold text-slate-900">
+                  {isBlockAdmin
+                    ? 'विकासखंड एडमिन मास्टर डैशबोर्ड'
+                    : `संकुल समन्वयक (CAC) डैशबोर्ड — ${currentUser.cluster}`}
+                </h2>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                    isBlockAdmin
+                      ? 'bg-sky-100 text-sky-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {isBlockAdmin ? 'ब्लॉक एडमिन' : `संकुल: ${currentUser.cluster}`}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                लॉग-इन: <strong>{currentUser.name}</strong> ({currentUser.username}) • विकासखंड: {currentUser.block}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleFetchCloudData}
-              disabled={loading}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-bold text-sm flex items-center gap-2 shadow-sm cursor-pointer"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-              {loading ? 'डेटा लोड हो रहा है...' : 'क्लाउड से स्कूल डेटा लाएं'}
-            </button>
+            {isBlockAdmin && (
+              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setAdminSubTab('reports')}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                    adminSubTab === 'reports'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  स्कूल रिपोर्ट
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminSubTab('users');
+                    void handleLoadAdminUsers();
+                  }}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                    adminSubTab === 'users'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <UserCog className="w-3.5 h-3.5" />
+                  एडमिन / CAC जोड़ें ({adminUsers.length})
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
-              onClick={handleExportBlockExcel}
-              disabled={gradationRows.length === 0}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-sm flex items-center gap-1.5 shadow-sm cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              ब्लॉक ग्रेडेशन Excel (.xlsx)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsUnlocked(false)}
-              className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1 cursor-pointer"
-              title="एडमिन लॉक करें"
-            >
-              <LogOut className="w-4 h-4" /> लॉक
-            </button>
-          </div>
-        </div>
-
-        {/* Multi-Level Filters */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-slate-100">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">
-              शैक्षणिक सत्र (Session)
-            </label>
-            <select
-              value={selectedSession}
-              onChange={(e) => {
-                setSelectedSession(e.target.value);
-                setSelectedSchoolUdise('all');
+              onClick={() => {
+                setCurrentUser(null);
+                setRecords([]);
+                setHasFetchedOnce(false);
               }}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
             >
-              {sessionOptions.map((sess) => (
-                <option key={sess} value={sess}>
-                  सत्र {sess}
-                </option>
-              ))}
-              <option value="all">सभी सत्र</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">
-              संकुल फ़िल्टर (Cluster)
-            </label>
-            <select
-              value={selectedCluster}
-              onChange={(e) => {
-                setSelectedCluster(e.target.value);
-                setSelectedSchoolUdise('all');
-              }}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
-            >
-              <option value="all">सभी संकुल ({clusterOptions.length})</option>
-              {clusterOptions.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">
-              स्कूल फ़िल्टर (School)
-            </label>
-            <select
-              value={selectedSchoolUdise}
-              onChange={(e) => setSelectedSchoolUdise(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
-            >
-              <option value="all">सभी स्कूल ({schoolOptions.length})</option>
-              {schoolOptions.map((s) => (
-                <option key={s.id} value={s.udise_code}>
-                  {s.school_name} ({s.udise_code})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">
-              कक्षा फ़िल्टर (Class)
-            </label>
-            <select
-              value={selectedClass}
-              onChange={(e) =>
-                setSelectedClass(
-                  e.target.value === 'all' ? 'all' : (Number(e.target.value) as ClassNum)
-                )
-              }
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
-            >
-              <option value="all">सभी कक्षाएं (कक्षा 1 से 8)</option>
-              {CLASS_LIST.map((cls) => (
-                <option key={cls} value={cls}>
-                  {getClassLabel(cls)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-500 mb-1">
-              परीक्षा का प्रकार (Exam)
-            </label>
-            <select
-              value={selectedExam}
-              onChange={(e) => setSelectedExam(e.target.value as AdminExamFilter)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
-            >
-              <option value="consolidated">समेकित (25% + 25% + 50%)</option>
-              {EXAM_TYPES.map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  {ex.label}
-                </option>
-              ))}
-            </select>
+              <LogOut className="w-4 h-4" /> लॉग-आउट
+            </button>
           </div>
         </div>
       </div>
 
-      {statusError && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-bold flex items-center gap-2">
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          {statusError}
-        </div>
-      )}
+      {/* ================= SUB-TAB A: REPORTS VIEW (BLOCK ADMIN & CAC) ================= */}
+      {adminSubTab === 'reports' ? (
+        <div className="space-y-5">
+          {/* Action & Filter Bar */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs sm:text-sm font-bold text-slate-700">
+                {isCAC
+                  ? `संकुल "${currentUser.cluster}" के अंतर्गत सिंक किए गए स्कूल`
+                  : 'संपूर्ण विकासखंड के सिंक किए गए स्कूल'}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleFetchCloudData}
+                  disabled={loading}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-bold text-sm flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                  {loading ? 'लोड हो रहा...' : 'डेटा रिफ्रेश करें'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={gradationRows.length === 0}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold text-sm flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  {isCAC ? 'संकुल रिपोर्ट Excel (.xlsx)' : 'विकासखंड रिपोर्ट Excel (.xlsx)'}
+                </button>
+              </div>
+            </div>
 
-      {/* 4 Summary KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-2xl bg-[#DFF0FE] border border-sky-200/70">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-            <Building2 className="w-4 h-4 text-sky-600" />
-            सिंक किए गए स्कूल
-          </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
-            {gradationRows.length}
-          </div>
-        </div>
+            {/* Filters */}
+            <div
+              className={`grid grid-cols-1 sm:grid-cols-2 ${
+                isBlockAdmin ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
+              } gap-3 pt-3 border-t border-slate-100`}
+            >
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  शैक्षणिक सत्र (Session)
+                </label>
+                <select
+                  value={selectedSession}
+                  onChange={(e) => {
+                    setSelectedSession(e.target.value);
+                    setSelectedSchoolUdise('all');
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
+                >
+                  {sessionOptions.map((sess) => (
+                    <option key={sess} value={sess}>
+                      सत्र {sess}
+                    </option>
+                  ))}
+                  <option value="all">सभी सत्र</option>
+                </select>
+              </div>
 
-        <div className="p-4 rounded-2xl bg-[#FDECE0] border border-orange-200/70">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-            <Layers className="w-4 h-4 text-orange-600" />
-            सक्रिय संकुल
-          </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
-            {clusterOptions.length}
-          </div>
-        </div>
+              {isBlockAdmin && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                    संकुल फ़िल्टर (Cluster)
+                  </label>
+                  <select
+                    value={selectedCluster}
+                    onChange={(e) => {
+                      setSelectedCluster(e.target.value);
+                      setSelectedSchoolUdise('all');
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
+                  >
+                    <option value="all">सभी संकुल ({clusterOptions.length})</option>
+                    {clusterOptions.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
-        <div className="p-4 rounded-2xl bg-[#D8F8E8] border border-emerald-200/70">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-            <Users className="w-4 h-4 text-emerald-600" />
-            कुल विद्यार्थी
-          </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
-            {blockTotals.totalStudents}
-          </div>
-        </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  स्कूल फ़िल्टर (School)
+                </label>
+                <select
+                  value={selectedSchoolUdise}
+                  onChange={(e) => setSelectedSchoolUdise(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
+                >
+                  <option value="all">सभी स्कूल ({schoolOptions.length})</option>
+                  {schoolOptions.map((s) => (
+                    <option key={s.id} value={s.udise_code}>
+                      {s.school_name} ({s.udise_code})
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-        <div className="p-4 rounded-2xl bg-[#FDF5D7] border border-amber-200/70">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-            <Award className="w-4 h-4 text-amber-600" />
-            विकासखंड उत्तीर्ण %
-          </div>
-          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
-            {blockTotals.passPct}%
-          </div>
-        </div>
-      </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  कक्षा फ़िल्टर (Class)
+                </label>
+                <select
+                  value={selectedClass}
+                  onChange={(e) =>
+                    setSelectedClass(
+                      e.target.value === 'all' ? 'all' : (Number(e.target.value) as ClassNum)
+                    )
+                  }
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
+                >
+                  <option value="all">सभी कक्षाएं (1 से 8)</option>
+                  {CLASS_LIST.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {getClassLabel(cls)}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-      {/* Master School-wise Gradation Table */}
-      {!hasFetchedOnce ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
-          <p className="font-bold text-slate-700 text-base">
-            क्लाउड से सभी सिंक किए गए स्कूलों का डेटा देखने के लिए ऊपर <strong>"क्लाउड से स्कूल डेटा लाएं"</strong> बटन दबाएं।
-          </p>
-        </div>
-      ) : gradationRows.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
-          <p className="font-bold text-slate-700">
-            चयनित फ़िल्टर के अनुसार अभी कोई सिंक किया गया स्कूल डेटा नहीं मिला।
-          </p>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 mb-1">
+                  परीक्षा का प्रकार (Exam)
+                </label>
+                <select
+                  value={selectedExam}
+                  onChange={(e) => setSelectedExam(e.target.value as AdminExamFilter)}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
+                >
+                  <option value="consolidated">समेकित (25% + 25% + 50%)</option>
+                  {EXAM_TYPES.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {statusError && (
+            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-bold flex items-center gap-2">
+              <AlertCircle className="w-5 h-5 shrink-0" />
+              {statusError}
+            </div>
+          )}
+
+          {/* 4 Summary KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="p-4 rounded-2xl bg-[#DFF0FE] border border-sky-200/70">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <Building2 className="w-4 h-4 text-sky-600" />
+                सिंक किए गए स्कूल
+              </div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
+                {gradationRows.length}
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#FDECE0] border border-orange-200/70">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <Layers className="w-4 h-4 text-orange-600" />
+                {isCAC ? 'आपका संकुल' : 'सक्रिय संकुल'}
+              </div>
+              <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-2 truncate">
+                {isCAC ? currentUser.cluster : clusterOptions.length}
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#D8F8E8] border border-emerald-200/70">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <Users className="w-4 h-4 text-emerald-600" />
+                कुल विद्यार्थी
+              </div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
+                {totals.totalStudents}
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#FDF5D7] border border-amber-200/70">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <Award className="w-4 h-4 text-amber-600" />
+                {isCAC ? 'संकुल उत्तीर्ण %' : 'विकासखंड उत्तीर्ण %'}
+              </div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
+                {totals.passPct}%
+              </div>
+            </div>
+          </div>
+
+          {/* School-wise Gradation Table */}
+          {!hasFetchedOnce && loading ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sky-700 font-bold">
+              क्लाउड से स्कूल डेटा लोड हो रहा है...
+            </div>
+          ) : gradationRows.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+              <p className="font-bold text-slate-700">
+                {isCAC
+                  ? `संकुल "${currentUser.cluster}" में अभी किसी स्कूल ने डेटा सिंक नहीं किया है।`
+                  : 'चयनित फ़िल्टर के अनुसार कोई सिंक किया गया स्कूल डेटा नहीं मिला।'}
+              </p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse text-center">
+                  <thead className="bg-[#EEF2FF] text-slate-800 border-b border-slate-200">
+                    <tr>
+                      <th className="px-2 py-3 font-extrabold">क्र.</th>
+                      <th className="px-2.5 py-3 text-left font-extrabold">संकुल</th>
+                      <th className="px-2.5 py-3 text-left font-extrabold min-w-[170px]">
+                        स्कूल का नाम / UDISE
+                      </th>
+                      <th className="px-2 py-3 font-extrabold">छात्र</th>
+                      <th className="px-2 py-3 font-extrabold">बालक</th>
+                      <th className="px-2 py-3 font-extrabold">बालिका</th>
+                      {GRADE_SCALE.map((g) => (
+                        <th key={g.grade} className="px-1.5 py-3 font-extrabold">
+                          {g.grade}
+                        </th>
+                      ))}
+                      <th className="px-2 py-3 font-extrabold">अंतिम सिंक</th>
+                      {isBlockAdmin && <th className="px-2 py-3 font-extrabold">हटाएं</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {gradationRows.map((row, idx) => (
+                      <tr key={row.record.id} className="hover:bg-sky-50/40">
+                        <td className="px-2 py-2.5 font-mono text-slate-500">{idx + 1}</td>
+                        <td className="px-2.5 py-2.5 text-left font-bold text-slate-700">
+                          {row.record.cluster}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-left">
+                          <div className="font-extrabold text-slate-900">
+                            {row.record.school_name}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-500">
+                            UDISE: {row.record.udise_code} • सत्र {row.record.academic_session}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5 font-extrabold text-slate-900">
+                          {row.studentCount}
+                        </td>
+                        <td className="px-2 py-2.5 font-semibold text-sky-700">{row.boysCount}</td>
+                        <td className="px-2 py-2.5 font-semibold text-pink-700">
+                          {row.girlsCount}
+                        </td>
+                        {GRADE_SCALE.map((g) => (
+                          <td key={g.grade} className="px-1.5 py-2.5 font-bold text-slate-800">
+                            {row.grades[g.grade] || 0}
+                          </td>
+                        ))}
+                        <td className="px-2 py-2.5 font-mono text-[10px] text-slate-500 whitespace-nowrap">
+                          {formatSyncTimestamp(row.record.updated_at)}
+                        </td>
+                        {isBlockAdmin && (
+                          <td className="px-2 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRecord(row.record)}
+                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
+                              title="यह रिकॉर्ड क्लाउड से हटाएं"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+
+                    {/* Grand Total Row */}
+                    <tr className="bg-slate-100 font-extrabold text-slate-900 border-t-2 border-slate-300">
+                      <td colSpan={3} className="px-3 py-3 text-left">
+                        महायोग ({gradationRows.length} स्कूल)
+                      </td>
+                      <td className="px-2 py-3">{totals.totalStudents}</td>
+                      <td className="px-2 py-3">{totals.totalBoys}</td>
+                      <td className="px-2 py-3">{totals.totalGirls}</td>
+                      {GRADE_SCALE.map((g) => (
+                        <td key={g.grade} className="px-1.5 py-3">
+                          {totals.grades[g.grade] || 0}
+                        </td>
+                      ))}
+                      <td colSpan={isBlockAdmin ? 2 : 1} className="px-2 py-3 text-emerald-700">
+                        उत्तीर्ण: {totals.passPct}%
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse text-center">
-              <thead className="bg-[#EEF2FF] text-slate-800 border-b border-slate-200">
-                <tr>
-                  <th className="px-2 py-3 font-extrabold">क्र.</th>
-                  <th className="px-2.5 py-3 text-left font-extrabold">संकुल</th>
-                  <th className="px-2.5 py-3 text-left font-extrabold min-w-[170px]">
-                    स्कूल का नाम / UDISE
-                  </th>
-                  <th className="px-2 py-3 font-extrabold">छात्र</th>
-                  <th className="px-2 py-3 font-extrabold">बालक</th>
-                  <th className="px-2 py-3 font-extrabold">बालिका</th>
-                  {GRADE_SCALE.map((g) => (
-                    <th key={g.grade} className="px-1.5 py-3 font-extrabold">
-                      {g.grade}
-                    </th>
-                  ))}
-                  <th className="px-2 py-3 font-extrabold">अंतिम सिंक</th>
-                  <th className="px-2 py-3 font-extrabold">हटाएं</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {gradationRows.map((row, idx) => (
-                  <tr key={row.record.id} className="hover:bg-sky-50/40">
-                    <td className="px-2 py-2.5 font-mono text-slate-500">{idx + 1}</td>
-                    <td className="px-2.5 py-2.5 text-left font-bold text-slate-700">
-                      {row.record.cluster}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-left">
-                      <div className="font-extrabold text-slate-900">
-                        {row.record.school_name}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-500">
-                        UDISE: {row.record.udise_code} • सत्र {row.record.academic_session}
-                      </div>
-                    </td>
-                    <td className="px-2 py-2.5 font-extrabold text-slate-900">
-                      {row.studentCount}
-                    </td>
-                    <td className="px-2 py-2.5 font-semibold text-sky-700">{row.boysCount}</td>
-                    <td className="px-2 py-2.5 font-semibold text-pink-700">{row.girlsCount}</td>
-                    {GRADE_SCALE.map((g) => (
-                      <td key={g.grade} className="px-1.5 py-2.5 font-bold text-slate-800">
-                        {row.grades[g.grade] || 0}
-                      </td>
-                    ))}
-                    <td className="px-2 py-2.5 font-mono text-[10px] text-slate-500 whitespace-nowrap">
-                      {formatSyncTimestamp(row.record.updated_at)}
-                    </td>
-                    <td className="px-2 py-2.5">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRecord(row.record)}
-                        className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
-                        title="यह रिकॉर्ड क्लाउड से हटाएं"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+        /* ================= SUB-TAB B: BLOCK ADMIN & CAC SUB-ADMIN MANAGEMENT ================= */
+        <div className="space-y-5">
+          {userActionMsg && (
+            <div
+              className={`p-3.5 rounded-xl border text-sm font-bold flex items-center gap-2 ${
+                userActionMsg.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-rose-50 border-rose-300 text-rose-800'
+              }`}
+            >
+              {userActionMsg.type === 'success' ? (
+                <CheckCircle2 className="w-5 h-5 shrink-0" />
+              ) : (
+                <AlertCircle className="w-5 h-5 shrink-0" />
+              )}
+              {userActionMsg.text}
+            </div>
+          )}
 
-                {/* Grand Total Row */}
-                <tr className="bg-slate-100 font-extrabold text-slate-900 border-t-2 border-slate-300">
-                  <td colSpan={3} className="px-3 py-3 text-left">
-                    महायोग ({gradationRows.length} स्कूल)
-                  </td>
-                  <td className="px-2 py-3">{blockTotals.totalStudents}</td>
-                  <td className="px-2 py-3">{blockTotals.totalBoys}</td>
-                  <td className="px-2 py-3">{blockTotals.totalGirls}</td>
-                  {GRADE_SCALE.map((g) => (
-                    <td key={g.grade} className="px-1.5 py-3">
-                      {blockTotals.grades[g.grade] || 0}
-                    </td>
+          {/* Add New Block Admin / CAC Sub-Admin Form */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+            <div className="flex items-center gap-2.5 mb-4 pb-3 border-b border-slate-100">
+              <UserPlus className="w-5 h-5 text-sky-600" />
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-base sm:text-lg">
+                  नया ब्लॉक एडमिन या संकुल सब-एडमिन (CAC) जोड़ें
+                </h3>
+                <p className="text-xs text-slate-500">
+                  बनाया गया CAC केवल अपने आवंटित संकुल के स्कूलों का डेटा देख और डाउनलोड कर सकेगा
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateAdminUser} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    भूमिका चुनें (Role) <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={userFormRole}
+                    onChange={(e) => setUserFormRole(e.target.value as AdminRole)}
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold bg-white"
+                  >
+                    <option value="cac">संकुल समन्वयक (CAC / Sub-Admin)</option>
+                    <option value="block_admin">विकासखंड एडमिन (Block Admin)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    अधिकारी / CAC का नाम <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={userFormName}
+                    onChange={(e) => setUserFormName(e.target.value)}
+                    placeholder="जैसे: श्री राजेश साहू (CAC)"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    मोबाइल नंबर (वैकल्पिक)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={userFormMobile}
+                    onChange={(e) => setUserFormMobile(e.target.value)}
+                    placeholder="10 अंकों का मोबाइल नंबर"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    विकासखंड (Block)
+                  </label>
+                  <input
+                    type="text"
+                    value={userFormBlock}
+                    onChange={(e) => setUserFormBlock(e.target.value)}
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold"
+                  />
+                </div>
+
+                {userFormRole === 'cac' && (
+                  <div>
+                    <ClusterSelect
+                      label="संकुल चुनें (44 संकुल साजा)"
+                      value={userFormCluster}
+                      onChange={setUserFormCluster}
+                      required
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    लॉग-इन यूज़रनेम (Username) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={userFormUsername}
+                    onChange={(e) => setUserFormUsername(e.target.value)}
+                    placeholder="जैसे: cac_mohtara"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    लॉग-इन पिन (4–6 अंक) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={userFormPin}
+                    onChange={(e) => setUserFormPin(e.target.value)}
+                    placeholder="जैसे: 4545"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold"
+                    required
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-xs cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                खाता जोड़ें (Create Account)
+              </button>
+            </form>
+          </div>
+
+          {/* Registered Block Admins & CAC Sub-Admins List */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
+                पंजीकृत ब्लॉक एडमिन एवं संकुल समन्वयक (CAC) सूची ({adminUsers.length})
+              </h3>
+              <button
+                type="button"
+                onClick={handleLoadAdminUsers}
+                disabled={usersLoading}
+                className="text-xs font-bold text-sky-700 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+                रिफ्रेश
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm text-left border-collapse">
+                <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-3 font-bold">भूमिका</th>
+                    <th className="px-4 py-3 font-bold">नाम / मोबाइल</th>
+                    <th className="px-4 py-3 font-bold">आवंटित संकुल</th>
+                    <th className="px-4 py-3 font-bold">यूज़रनेम</th>
+                    <th className="px-4 py-3 font-bold">पिन</th>
+                    <th className="px-4 py-3 font-bold">स्थिति</th>
+                    <th className="px-4 py-3 font-bold text-right">कार्य</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {adminUsers.map((u) => (
+                    <tr key={u.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
+                            u.role === 'block_admin'
+                              ? 'bg-sky-100 text-sky-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {u.role === 'block_admin' ? 'ब्लॉक एडमिन' : 'CAC सब-एडमिन'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-bold text-slate-900">{u.name}</div>
+                        {u.mobile && (
+                          <div className="text-xs font-mono text-slate-500">{u.mobile}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-bold text-slate-800">
+                        {u.role === 'block_admin' ? 'सभी 44 संकुल' : u.cluster}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-bold text-sky-700">{u.username}</td>
+                      <td className="px-4 py-3 font-mono">
+                        <div className="inline-flex items-center gap-1.5">
+                          <span>{showPins[u.id] ? u.pin : '••••'}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowPins((prev) => ({ ...prev, [u.id]: !prev[u.id] }))
+                            }
+                            className="p-1 rounded hover:bg-slate-200 text-slate-500 cursor-pointer"
+                          >
+                            {showPins[u.id] ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          disabled={u.username === 'admin'}
+                          onClick={() => handleToggleUserActive(u)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold cursor-pointer disabled:cursor-default ${
+                            u.is_active
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {u.is_active ? 'सक्रिय' : 'निष्क्रिय'}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {u.username !== 'admin' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteUser(u)}
+                            className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                            title="हटाएं"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400 font-semibold">मुख्य खाता</span>
+                        )}
+                      </td>
+                    </tr>
                   ))}
-                  <td colSpan={2} className="px-2 py-3 text-emerald-700">
-                    उत्तीर्ण: {blockTotals.passPct}%
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

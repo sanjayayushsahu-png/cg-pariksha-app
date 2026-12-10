@@ -73,6 +73,21 @@ export interface SyncMeta {
   lastSyncedAt: string | null;
 }
 
+export type AdminRole = 'block_admin' | 'cac';
+
+export interface AdminUser {
+  id: string;
+  role: AdminRole;
+  name: string;
+  mobile: string;
+  block: string;
+  cluster: string; // Empty for block_admin; assigned cluster for cac
+  username: string;
+  pin: string;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface CloudSchoolRecord {
   id: string;
   udise_code: string;

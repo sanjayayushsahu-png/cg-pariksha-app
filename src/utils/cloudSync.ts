@@ -1,5 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { CloudSchoolRecord } from '../types';
+import { AdminRole, AdminUser, CloudSchoolRecord } from '../types';
 import {
   DEFAULT_SETTINGS,
   mergeBackupStates,
@@ -330,5 +330,202 @@ export async function deleteSyncedSchoolRecord(
       ok: false,
       message: err instanceof Error ? err.message : 'रिकॉर्ड हटाने में त्रुटि हुई।',
     };
+  }
+}
+
+/* ================= BLOCK ADMIN & CAC SUB-ADMIN MANAGEMENT ================= */
+
+const FALLBACK_ADMIN_PIN =
+  (import.meta.env.VITE_ADMIN_PIN as string | undefined)?.trim() || '1234';
+
+export async function authenticateAdminUser(
+  username: string,
+  pin: string
+): Promise<{ ok: boolean; user?: AdminUser; message?: string }> {
+  const cleanUser = username.trim().toLowerCase();
+  const cleanPin = pin.trim();
+  if (!cleanUser || !cleanPin) {
+    return { ok: false, message: 'कृपया यूज़रनेम और पिन दोनों दर्ज करें।' };
+  }
+
+  if (isSupabaseConfigured && supabase && (typeof navigator === 'undefined' || navigator.onLine)) {
+    try {
+      const { data, error } = await supabase
+        .from('admin_users')
+        .select('*')
+        .ilike('username', cleanUser)
+        .eq('pin', cleanPin)
+        .maybeSingle();
+
+      if (!error && data) {
+        const user = data as AdminUser;
+        if (!user.is_active) {
+          return {
+            ok: false,
+            message: 'यह खाता निष्क्रिय (Inactive) किया गया है। कृपया ब्लॉक एडमिन से संपर्क करें।',
+          };
+        }
+        return { ok: true, user };
+      }
+      if (!error && !data) {
+        // Also allow fallback master admin if not yet present in DB
+        if (cleanUser === 'admin' && cleanPin === FALLBACK_ADMIN_PIN) {
+          return {
+            ok: true,
+            user: {
+              id: 'default-block-admin',
+              role: 'block_admin',
+              name: 'विकासखंड एडमिन (साजा)',
+              mobile: '',
+              block: 'साजा',
+              cluster: '',
+              username: 'admin',
+              pin: FALLBACK_ADMIN_PIN,
+              is_active: true,
+              created_at: new Date().toISOString(),
+            },
+          };
+        }
+        return {
+          ok: false,
+          message: 'गलत यूज़रनेम या पिन! कृपया सही विवरण दर्ज करें।',
+        };
+      }
+    } catch {
+      // Fall through to offline fallback check
+    }
+  }
+
+  // Offline / fallback check for default Block Admin
+  if (cleanUser === 'admin' && cleanPin === FALLBACK_ADMIN_PIN) {
+    return {
+      ok: true,
+      user: {
+        id: 'default-block-admin',
+        role: 'block_admin',
+        name: 'विकासखंड एडमिन (साजा)',
+        mobile: '',
+        block: 'साजा',
+        cluster: '',
+        username: 'admin',
+        pin: FALLBACK_ADMIN_PIN,
+        is_active: true,
+        created_at: new Date().toISOString(),
+      },
+    };
+  }
+
+  return {
+    ok: false,
+    message: 'लॉग-इन विफल! कृपया इंटरनेट कनेक्शन और अपना यूज़रनेम/पिन जाँचें।',
+  };
+}
+
+export async function fetchAdminUsers(): Promise<{
+  ok: boolean;
+  users: AdminUser[];
+  message?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, users: [], message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('admin_users')
+      .select('*')
+      .order('role', { ascending: true })
+      .order('cluster', { ascending: true })
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { ok: false, users: [], message: `सूची लाने में त्रुटि: ${error.message}` };
+    }
+    return { ok: true, users: (data ?? []) as AdminUser[] };
+  } catch (err) {
+    return {
+      ok: false,
+      users: [],
+      message: err instanceof Error ? err.message : 'नेटवर्क त्रुटि',
+    };
+  }
+}
+
+export async function createAdminUser(payload: {
+  role: AdminRole;
+  name: string;
+  mobile: string;
+  block: string;
+  cluster: string;
+  username: string;
+  pin: string;
+}): Promise<{ ok: boolean; user?: AdminUser; message?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('admin_users')
+      .insert({
+        role: payload.role,
+        name: payload.name.trim(),
+        mobile: payload.mobile.trim(),
+        block: payload.block.trim() || 'साजा',
+        cluster: payload.role === 'cac' ? payload.cluster.trim() : '',
+        username: payload.username.trim().toLowerCase(),
+        pin: payload.pin.trim(),
+        is_active: true,
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      if (error.message.toLowerCase().includes('duplicate') || error.code === '23505') {
+        return {
+          ok: false,
+          message: 'यह यूज़रनेम पहले से उपयोग में है। कृपया कोई अन्य यूज़रनेम चुनें।',
+        };
+      }
+      return { ok: false, message: `खाता जोड़ने में त्रुटि: ${error.message}` };
+    }
+    return { ok: true, user: data as AdminUser };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'नेटवर्क त्रुटि',
+    };
+  }
+}
+
+export async function toggleAdminUserActive(
+  id: string,
+  isActive: boolean
+): Promise<{ ok: boolean; message?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+  try {
+    const { error } = await supabase
+      .from('admin_users')
+      .update({ is_active: isActive })
+      .eq('id', id);
+    if (error) return { ok: false, message: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'त्रुटि हुई' };
+  }
+}
+
+export async function deleteAdminUser(
+  id: string
+): Promise<{ ok: boolean; message?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+  try {
+    const { error } = await supabase.from('admin_users').delete().eq('id', id);
+    if (error) return { ok: false, message: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'त्रुटि हुई' };
   }
 }
