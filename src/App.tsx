@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActiveTab,
   AppSettings,
+  CloudSchoolRecord,
   ExamType,
   SchoolProfile,
   Student,
@@ -10,10 +11,17 @@ import {
   createSampleDemoData,
   getInitialState,
   loadFromIDBIfEmpty,
+  mergeBackupStates,
   PersistedState,
   saveState,
 } from './utils/storage';
-import { formatSyncTimestamp, syncSchoolDataToCloud } from './utils/cloudSync';
+import {
+  cloudRecordToPersistedState,
+  fetchSchoolCloudRecord,
+  formatSyncTimestamp,
+  subscribeToSchoolRealtime,
+  syncSchoolDataToCloud,
+} from './utils/cloudSync';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { Dashboard } from './components/Dashboard';
 import { StudentManager } from './components/StudentManager';
@@ -72,13 +80,20 @@ export default function App() {
   );
   const [isStandalone, setIsStandalone] = useState<boolean>(false);
 
-  // Cloud Sync UI state
+  // Cloud Sync & Live Realtime UI state
   const [isSyncing, setIsSyncing] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{
     type: 'success' | 'error';
     text: string;
     goToSettings?: boolean;
   } | null>(null);
+
+  const stateRef = useRef<PersistedState>(state);
+  stateRef.current = state;
+  const deletedIdsRef = useRef<string[]>([]);
+  const lastPushedAtRef = useRef<string | null>(null);
+  const isSyncingRef = useRef(false);
 
   useEffect(() => {
     const standaloneCheck =
@@ -130,30 +145,127 @@ export default function App() {
     saveState(state);
   }, [state]);
 
-  const handleCloudSync = async () => {
-    if (isSyncing) return;
+  // Apply incoming remote cloud record non-destructively (real-time multi-teacher merge)
+  const applyRemoteCloudRecord = useCallback((record: CloudSchoolRecord) => {
+    // Skip echo of our own just-pushed timestamp
+    if (record.updated_at && record.updated_at === lastPushedAtRef.current) {
+      return;
+    }
+
+    setState((prev) => {
+      const incomingState = cloudRecordToPersistedState(record, prev);
+      // If local has unsynced edits, preserve local edits while pulling other teachers' data;
+      // if local is already synced, let remote updates refresh everything cleanly.
+      const strategy = prev.syncMeta.isSynced ? 'incoming' : 'existing';
+      const merged = mergeBackupStates(prev, [incomingState], strategy).mergedState;
+
+      // Also apply any explicit remote deletions when local is synced
+      const finalStudents = prev.syncMeta.isSynced
+        ? incomingState.students
+        : merged.students;
+      const finalMarks = prev.syncMeta.isSynced
+        ? incomingState.marks
+        : merged.marks;
+
+      return {
+        ...prev,
+        students: finalStudents,
+        marks: finalMarks,
+        syncMeta: {
+          isSynced: prev.syncMeta.isSynced,
+          lastSyncedAt: record.updated_at || prev.syncMeta.lastSyncedAt,
+        },
+      };
+    });
+  }, []);
+
+  const runCloudSync = useCallback(async (showToastOnSuccess: boolean) => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
     setIsSyncing(true);
-    setSyncNotice(null);
-    const res = await syncSchoolDataToCloud(state);
+    if (showToastOnSuccess) setSyncNotice(null);
+
+    const currentSnapshot = stateRef.current;
+    const deletedIds = [...deletedIdsRef.current];
+    const res = await syncSchoolDataToCloud(currentSnapshot, deletedIds);
+
+    isSyncingRef.current = false;
     setIsSyncing(false);
 
-    if (res.ok && res.syncedAt) {
-      setState((prev) => ({
-        ...prev,
-        syncMeta: {
-          isSynced: true,
-          lastSyncedAt: res.syncedAt!,
-        },
-      }));
-      setSyncNotice({ type: 'success', text: res.message });
-    } else {
+    if (res.ok && res.syncedAt && res.mergedState) {
+      lastPushedAtRef.current = res.syncedAt;
+      deletedIdsRef.current = [];
+      setState(res.mergedState);
+      if (showToastOnSuccess) {
+        setSyncNotice({ type: 'success', text: res.message });
+      }
+    } else if (showToastOnSuccess) {
       setSyncNotice({
         type: 'error',
         text: res.message,
         goToSettings: res.missingProfileField,
       });
     }
-  };
+  }, []);
+
+  const handleCloudSync = useCallback(() => {
+    void runCloudSync(true);
+  }, [runCloudSync]);
+
+  // 1. Live Supabase Realtime subscription + initial pull + 15s fallback sync for same school (UDISE + Session)
+  const activeUdise = (state.school.udiseCode ?? '').trim();
+  const activeSession = (state.school.session ?? '').trim() || '2025-26';
+
+  useEffect(() => {
+    if (!state.school.setupCompleted || !activeUdise || !isOnline) {
+      setRealtimeConnected(false);
+      return;
+    }
+
+    // Initial cloud pull when opening app or reconnecting online
+    void fetchSchoolCloudRecord(activeUdise, activeSession).then((rec) => {
+      if (rec) applyRemoteCloudRecord(rec);
+    });
+
+    // Live WebSocket subscription
+    const unsubscribe = subscribeToSchoolRealtime(
+      activeUdise,
+      activeSession,
+      applyRemoteCloudRecord,
+      setRealtimeConnected
+    );
+
+    // Lightweight 15s fallback poll in case mobile carrier drops WebSocket
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine && !isSyncingRef.current) {
+        void fetchSchoolCloudRecord(activeUdise, activeSession).then((rec) => {
+          if (rec) applyRemoteCloudRecord(rec);
+        });
+      }
+    }, 15000);
+
+    return () => {
+      unsubscribe();
+      window.clearInterval(pollId);
+      setRealtimeConnected(false);
+    };
+  }, [state.school.setupCompleted, activeUdise, activeSession, isOnline, applyRemoteCloudRecord]);
+
+  // 2. Automatic debounced background sync (1.5s after any edit) when Online & UDISE configured
+  useEffect(() => {
+    if (
+      !state.school.setupCompleted ||
+      !activeUdise ||
+      !isOnline ||
+      state.syncMeta.isSynced
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runCloudSync(false);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [state, activeUdise, isOnline, runCloudSync]);
 
   const handleOnboardingComplete = (profile: SchoolProfile, loadDemo: boolean) => {
     if (loadDemo) {
@@ -191,6 +303,7 @@ export default function App() {
   };
 
   const handleDeleteStudent = (id: string) => {
+    deletedIdsRef.current = [...deletedIdsRef.current, id];
     setState((prev) => {
       const nextMarks = { ...prev.marks };
       delete nextMarks[id];
@@ -384,8 +497,15 @@ export default function App() {
                 <BrandLogo className="w-full h-full" />
               </div>
 
-              {/* Online (Green Dot) / Offline (Red Dot) Status Pill */}
+              {/* Online (Green Dot) / Offline (Red Dot) + Live Realtime Indicator */}
               <span
+                title={
+                  realtimeConnected
+                    ? 'रियल-टाइम मल्टी-यूज़र सिंक सक्रिय — अन्य शिक्षकों के बदलाव स्वतः दिखेंगे'
+                    : isOnline
+                      ? 'इंटरनेट चालू है'
+                      : 'ऑफलाइन मोड — डेटा डिवाइस में सुरक्षित है'
+                }
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-extrabold shrink-0 ${
                   isOnline
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
@@ -397,7 +517,7 @@ export default function App() {
                     isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
                   }`}
                 />
-                {isOnline ? 'Online' : 'Offline'}
+                {isOnline ? (realtimeConnected ? 'Live Sync' : 'Online') : 'Offline'}
               </span>
 
               <div className="hidden xl:block min-w-0">

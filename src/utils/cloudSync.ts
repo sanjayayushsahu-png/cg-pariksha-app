@@ -1,6 +1,10 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { CloudSchoolRecord } from '../types';
-import { PersistedState } from './storage';
+import {
+  DEFAULT_SETTINGS,
+  mergeBackupStates,
+  PersistedState,
+} from './storage';
 
 /**
  * Formats an ISO timestamp as DD/MM/YYYY HH:MM in local time
@@ -17,35 +21,98 @@ export function formatSyncTimestamp(iso: string | null | undefined): string {
   return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
+export function cloudRecordToPersistedState(
+  record: CloudSchoolRecord,
+  fallbackCurrent: PersistedState
+): PersistedState {
+  return {
+    school: {
+      ...fallbackCurrent.school,
+      udiseCode: record.udise_code || fallbackCurrent.school.udiseCode,
+      session: record.academic_session || fallbackCurrent.school.session,
+      district: record.district || fallbackCurrent.school.district,
+      block: record.block || fallbackCurrent.school.block,
+      cluster: record.cluster || fallbackCurrent.school.cluster,
+      schoolName: record.school_name || fallbackCurrent.school.schoolName,
+      setupCompleted: true,
+    },
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...fallbackCurrent.settings,
+      ...(record.settings_data ?? {}),
+    },
+    students: Array.isArray(record.students_data) ? record.students_data : [],
+    marks: record.marks_data && typeof record.marks_data === 'object' ? record.marks_data : {},
+    syncMeta: {
+      isSynced: true,
+      lastSyncedAt: record.updated_at || new Date().toISOString(),
+    },
+  };
+}
+
+/**
+ * Fetches a single school's latest cloud row for (udise_code, academic_session)
+ */
+export async function fetchSchoolCloudRecord(
+  udiseCode: string,
+  session: string
+): Promise<CloudSchoolRecord | null> {
+  if (!isSupabaseConfigured || !supabase) return null;
+  const udise = udiseCode.trim();
+  const sess = session.trim() || '2025-26';
+  if (!udise) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('school_exam_sync')
+      .select('*')
+      .eq('udise_code', udise)
+      .eq('academic_session', sess)
+      .maybeSingle();
+
+    if (error || !data) return null;
+    return data as CloudSchoolRecord;
+  } catch {
+    return null;
+  }
+}
+
 export interface SyncResult {
   ok: boolean;
   message: string;
   syncedAt?: string;
+  mergedState?: PersistedState;
   missingProfileField?: boolean;
 }
 
 /**
- * Upserts the school's offline student + marks dataset into Supabase `school_exam_sync`
- * on conflict `(udise_code, academic_session)`.
+ * TWO-WAY NON-DESTRUCTIVE SMART SYNC:
+ * 1. Fetches the latest cloud row for (udise_code, academic_session).
+ * 2. Smart-merges cloud data + local changes so 4+ teachers working simultaneously
+ *    on the same school NEVER overwrite each other's classes or subjects.
+ * 3. Upserts the merged dataset back to Supabase `school_exam_sync`.
+ * 4. Returns the mergedState so this device immediately reflects everyone's updates.
  */
-export async function syncSchoolDataToCloud(state: PersistedState): Promise<SyncResult> {
+export async function syncSchoolDataToCloud(
+  state: PersistedState,
+  deletedStudentIds: string[] = []
+): Promise<SyncResult> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return {
       ok: false,
       message:
-        'इंटरनेट कनेक्शन बंद है (Offline)। आपका डेटा डिवाइस में सुरक्षित है — इंटरनेट आने पर पुनः सिंक करें।',
+        'इंटरनेट कनेक्शन बंद है (Offline)। आपका डेटा डिवाइस में सुरक्षित है — इंटरनेट आने पर स्वतः सिंक हो जाएगा।',
     };
   }
 
   if (!isSupabaseConfigured || !supabase) {
     return {
       ok: false,
-      message:
-        'Supabase कॉन्फ़िगर नहीं है। कृपया प्रोजेक्ट के .env फ़ाइल में VITE_SUPABASE_URL और VITE_SUPABASE_ANON_KEY सेट करें।',
+      message: 'Supabase कनेक्शन उपलब्ध नहीं है।',
     };
   }
 
-  const { school, students, marks, settings } = state;
+  const { school } = state;
   const udise = (school.udiseCode ?? '').trim();
   const block = (school.block ?? '').trim();
   const cluster = (school.cluster ?? '').trim();
@@ -70,6 +137,32 @@ export async function syncSchoolDataToCloud(state: PersistedState): Promise<Sync
   const nowIso = new Date().toISOString();
 
   try {
+    // Step 1: Pull latest cloud record first to prevent overwriting other teachers' work
+    const remoteRecord = await fetchSchoolCloudRecord(udise, session);
+    let finalState: PersistedState = state;
+
+    if (remoteRecord) {
+      const deletedSet = new Set(deletedStudentIds);
+      const cloudBase = cloudRecordToPersistedState(remoteRecord, state);
+
+      // Remove any students explicitly deleted on this device
+      if (deletedSet.size > 0) {
+        cloudBase.students = cloudBase.students.filter((s) => !deletedSet.has(s.id));
+        for (const delId of deletedSet) {
+          delete cloudBase.marks[delId];
+        }
+      }
+
+      // Merge: keep all cloud students/marks from other teachers, layer local edits on top
+      const merged = mergeBackupStates(cloudBase, [state], 'incoming').mergedState;
+      finalState = {
+        ...merged,
+        school: state.school,
+        settings: state.settings,
+      };
+    }
+
+    // Step 2: Upsert merged state to Supabase
     const { error } = await supabase.from('school_exam_sync').upsert(
       {
         udise_code: udise,
@@ -78,10 +171,10 @@ export async function syncSchoolDataToCloud(state: PersistedState): Promise<Sync
         block,
         cluster,
         school_name: schoolName,
-        total_students: students.length,
-        students_data: students,
-        marks_data: marks,
-        settings_data: settings,
+        total_students: finalState.students.length,
+        students_data: finalState.students,
+        marks_data: finalState.marks,
+        settings_data: finalState.settings,
         updated_at: nowIso,
       },
       { onConflict: 'udise_code,academic_session' }
@@ -94,10 +187,19 @@ export async function syncSchoolDataToCloud(state: PersistedState): Promise<Sync
       };
     }
 
+    const syncedMergedState: PersistedState = {
+      ...finalState,
+      syncMeta: {
+        isSynced: true,
+        lastSyncedAt: nowIso,
+      },
+    };
+
     return {
       ok: true,
       syncedAt: nowIso,
-      message: `सफलतापूर्वक क्लाउड पर सिंक हो गया! (${students.length} विद्यार्थी • UDISE: ${udise})`,
+      mergedState: syncedMergedState,
+      message: `सफलतापूर्वक लाइव सिंक हो गया! (${finalState.students.length} विद्यार्थी • UDISE: ${udise})`,
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'नेटवर्क त्रुटि';
@@ -106,6 +208,49 @@ export async function syncSchoolDataToCloud(state: PersistedState): Promise<Sync
       message: `सिंक करने में त्रुटि हुई: ${errMsg} (आपका लोकल डेटा सुरक्षित है।)`,
     };
   }
+}
+
+/**
+ * Subscribes to live Supabase Realtime updates for a school (udise_code + academic_session).
+ * Returns an unsubscribe cleanup function.
+ */
+export function subscribeToSchoolRealtime(
+  udiseCode: string,
+  session: string,
+  onRemoteUpdate: (record: CloudSchoolRecord) => void,
+  onStatusChange?: (connected: boolean) => void
+): () => void {
+  if (!isSupabaseConfigured || !supabase) return () => {};
+  const udise = udiseCode.trim();
+  const sess = session.trim() || '2025-26';
+  if (!udise) return () => {};
+
+  const channelName = `school-live-${udise}-${sess}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'school_exam_sync',
+        filter: `udise_code=eq.${udise}`,
+      },
+      (payload) => {
+        const rec = payload.new as CloudSchoolRecord | undefined;
+        if (rec && rec.academic_session === sess) {
+          onRemoteUpdate(rec);
+        }
+      }
+    )
+    .subscribe((status) => {
+      onStatusChange?.(status === 'SUBSCRIBED');
+    });
+
+  return () => {
+    supabase?.removeChannel(channel);
+  };
 }
 
 export interface FetchSchoolsResult {
@@ -130,8 +275,7 @@ export async function fetchAllSyncedSchools(): Promise<FetchSchoolsResult> {
     return {
       ok: false,
       records: [],
-      message:
-        'Supabase सेटअप नहीं है। कृपया .env में VITE_SUPABASE_URL और VITE_SUPABASE_ANON_KEY जोड़ें।',
+      message: 'Supabase कनेक्शन उपलब्ध नहीं है।',
     };
   }
 
