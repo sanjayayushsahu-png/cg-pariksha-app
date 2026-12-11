@@ -59,7 +59,7 @@ export async function fetchSchoolCloudRecord(
 ): Promise<CloudSchoolRecord | null> {
   if (!isSupabaseConfigured || !supabase) return null;
   const udise = udiseCode.trim();
-  const sess = session.trim() || '2025-26';
+  const sess = session.trim() || '2026-27';
   if (!udise) return null;
 
   try {
@@ -118,7 +118,7 @@ export async function syncSchoolDataToCloud(
   const cluster = (school.cluster ?? '').trim();
   const schoolName = (school.schoolName ?? '').trim();
   const district = (school.district ?? '').trim();
-  const session = (school.session ?? '').trim() || '2025-26';
+  const session = (school.session ?? '').trim() || '2026-27';
 
   const missing: string[] = [];
   if (!udise) missing.push('यूडाइस कोड (UDISE Code)');
@@ -222,7 +222,7 @@ export function subscribeToSchoolRealtime(
 ): () => void {
   if (!isSupabaseConfigured || !supabase) return () => {};
   const udise = udiseCode.trim();
-  const sess = session.trim() || '2025-26';
+  const sess = session.trim() || '2026-27';
   if (!udise) return () => {};
 
   const channelName = `school-live-${udise}-${sess}-${Math.random().toString(36).slice(2, 7)}`;

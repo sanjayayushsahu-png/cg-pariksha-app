@@ -21,7 +21,7 @@ export const DEFAULT_SCHOOL: SchoolProfile = {
   block: 'साजा',
   cluster: 'मोहतरा',
   schoolName: '',
-  session: '2025-26',
+  session: '2026-27',
   udiseCode: '',
   setupCompleted: false,
 };

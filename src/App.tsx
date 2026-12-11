@@ -214,7 +214,7 @@ export default function App() {
 
   // 1. Live Supabase Realtime subscription + initial pull + 15s fallback sync for same school (UDISE + Session)
   const activeUdise = (state.school.udiseCode ?? '').trim();
-  const activeSession = (state.school.session ?? '').trim() || '2025-26';
+  const activeSession = (state.school.session ?? '').trim() || '2026-27';
 
   useEffect(() => {
     if (!state.school.setupCompleted || !activeUdise || !isOnline) {

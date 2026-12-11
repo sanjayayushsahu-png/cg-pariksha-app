@@ -95,7 +95,7 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
       block: block.trim(),
       cluster: cluster.trim(),
       schoolName: schoolName.trim(),
-      session: session.trim() || '2025-26',
+      session: session.trim() || '2026-27',
       udiseCode: udiseCode.trim(),
       setupCompleted: true,
     });

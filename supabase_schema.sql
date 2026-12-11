@@ -4,7 +4,7 @@
 create table if not exists public.school_exam_sync (
   id uuid primary key default gen_random_uuid(),
   udise_code text not null,
-  academic_session text not null default '2025-26',
+  academic_session text not null default '2026-27',
   district text not null,
   block text not null,
   cluster text not null,
