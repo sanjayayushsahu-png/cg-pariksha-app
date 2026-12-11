@@ -12,9 +12,71 @@ import { SAJA_CLUSTERS } from '../data/sajaClusters';
 import { makeDuplicateKey } from './academic';
 
 const LS_KEY = 'cg_pariksha_app_state_v1';
+const LS_VAULT_PREFIX = 'cg_pariksha_school_vault_v1_';
 const IDB_NAME = 'CGParikshaDB';
 const IDB_STORE = 'state';
 const IDB_RECORD_KEY = 'main';
+
+export interface SchoolVaultData {
+  students: Student[];
+  marks: MarksStore;
+  settings: AppSettings;
+  syncMeta: SyncMeta;
+}
+
+function makeVaultKey(udiseCode: string, session: string): string {
+  const u = udiseCode.trim();
+  const s = (session.trim() || '2026-27').replace(/[^a-zA-Z0-9_-]/g, '');
+  return `${LS_VAULT_PREFIX}${u}_${s}`;
+}
+
+/** Saves a specific school's dataset in its own isolated slot on this device */
+export function saveSchoolVault(
+  udiseCode: string,
+  session: string,
+  data: SchoolVaultData
+): void {
+  const u = udiseCode.trim();
+  if (!/^\d{11}$/.test(u)) return;
+  const key = makeVaultKey(u, session);
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {
+    // Ignore quota errors
+  }
+  openIDB().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(data, key);
+    } catch {
+      // Ignore IDB errors
+    }
+  });
+}
+
+/** Loads a specific school's previously saved local dataset (or returns null for blank start) */
+export function loadSchoolVault(
+  udiseCode: string,
+  session: string
+): SchoolVaultData | null {
+  const u = udiseCode.trim();
+  if (!/^\d{11}$/.test(u)) return null;
+  const key = makeVaultKey(u, session);
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SchoolVaultData>;
+    return {
+      students: Array.isArray(parsed.students) ? parsed.students : [],
+      marks: parsed.marks && typeof parsed.marks === 'object' ? parsed.marks : {},
+      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+      syncMeta: { ...DEFAULT_SYNC_META, ...(parsed.syncMeta ?? {}) },
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const DEFAULT_SCHOOL: SchoolProfile = {
   district: 'बेमेतरा',

@@ -22,6 +22,7 @@ import {
   Database,
   GitMerge,
   X,
+  ArrowLeftRight,
 } from 'lucide-react';
 
 interface SettingsBackupProps {
@@ -31,6 +32,7 @@ interface SettingsBackupProps {
   marks: MarksStore;
   syncMeta: SyncMeta;
   onUpdateSchool: (school: SchoolProfile) => void;
+  onSwitchSchool: () => void;
   onUpdateSettings: (settings: AppSettings) => void;
   onRestoreState: (state: PersistedState) => void;
   onLoadDemoData: () => void;
@@ -44,6 +46,7 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
   marks,
   syncMeta,
   onUpdateSchool,
+  onSwitchSchool,
   onUpdateSettings,
   onRestoreState,
   onLoadDemoData,
@@ -217,9 +220,19 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
 
       {/* 1. School Profile Settings */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6">
-        <div className="flex items-center gap-2.5 mb-4 pb-3 border-b border-slate-100">
-          <Building2 className="w-5 h-5 text-indigo-700" />
-          <h3 className="font-extrabold text-slate-900 text-lg">शाला का विवरण संपादित करें</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <Building2 className="w-5 h-5 text-sky-700" />
+            <h3 className="font-extrabold text-slate-900 text-lg">शाला का विवरण संपादित करें</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onSwitchSchool}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeftRight className="w-4 h-4 text-amber-700" />
+            नई / अन्य शाला की एंट्री करें (Blank)
+          </button>
         </div>
 
         <form onSubmit={handleSaveSchool} className="space-y-4">

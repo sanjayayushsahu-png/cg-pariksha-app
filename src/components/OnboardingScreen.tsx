@@ -28,9 +28,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [block, setBlock] = useState(initialSchool.block || 'साजा');
   const [lockLocation, setLockLocation] = useState(true);
   const [cluster, setCluster] = useState(initialSchool.cluster || 'मोहतरा');
-  const [schoolName, setSchoolName] = useState(
-    initialSchool.schoolName || 'शासकीय पूर्व माध्यमिक शाला मोहतरा'
-  );
+  const [schoolName, setSchoolName] = useState(initialSchool.schoolName || '');
   const [udiseCode, setUdiseCode] = useState(initialSchool.udiseCode || '');
   const [session, setSession] = useState(initialSchool.session || '2026-27');
   const [loadDemo, setLoadDemo] = useState(false);

@@ -9,10 +9,14 @@ import {
 } from './types';
 import {
   createSampleDemoData,
+  DEFAULT_SCHOOL,
+  DEFAULT_SETTINGS,
   getInitialState,
   loadFromIDBIfEmpty,
+  loadSchoolVault,
   mergeBackupStates,
   PersistedState,
+  saveSchoolVault,
   saveState,
 } from './utils/storage';
 import {
@@ -48,6 +52,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   X,
+  ArrowLeftRight,
 } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -144,6 +149,16 @@ export default function App() {
 
   useEffect(() => {
     saveState(state);
+    // Also mirror active school to its own isolated per-school vault
+    const u = (state.school.udiseCode ?? '').trim();
+    if (state.school.setupCompleted && /^\d{11}$/.test(u)) {
+      saveSchoolVault(u, state.school.session, {
+        students: state.students,
+        marks: state.marks,
+        settings: state.settings,
+        syncMeta: state.syncMeta,
+      });
+    }
   }, [state]);
 
   // Apply incoming remote cloud record non-destructively (real-time multi-teacher merge)
@@ -271,22 +286,67 @@ export default function App() {
   }, [state, isValidUdise, isOnline, runCloudSync]);
 
   const handleOnboardingComplete = (profile: SchoolProfile, loadDemo: boolean) => {
+    deletedIdsRef.current = [];
+    lastPushedAtRef.current = null;
+    const newUdise = (profile.udiseCode ?? '').trim();
+    const newSession = (profile.session ?? '').trim() || '2026-27';
+
     if (loadDemo) {
       const demo = createSampleDemoData();
-      setState((prev) => ({
-        ...prev,
+      setState({
         school: profile,
+        settings: { ...DEFAULT_SETTINGS },
         students: demo.students,
         marks: demo.marks,
-        syncMeta: { ...prev.syncMeta, isSynced: false },
-      }));
-    } else {
-      setState((prev) => ({
-        ...prev,
-        school: profile,
-        syncMeta: { ...prev.syncMeta, isSynced: false },
-      }));
+        syncMeta: { isSynced: false, lastSyncedAt: null },
+      });
+      setActiveTab('dashboard');
+      return;
     }
+
+    // Strictly load ONLY this school's own local vault (if any), NEVER previous school's data!
+    const vault = loadSchoolVault(newUdise, newSession);
+    setState({
+      school: profile,
+      settings: vault?.settings ?? { ...DEFAULT_SETTINGS },
+      students: vault?.students ?? [],
+      marks: vault?.marks ?? {},
+      syncMeta: vault?.syncMeta ?? { isSynced: true, lastSyncedAt: null },
+    });
+    setActiveTab('dashboard');
+  };
+
+  /** Saves current school safely into its own vault and opens fresh blank setup for another school */
+  const handleSwitchSchool = () => {
+    const curUdise = (state.school.udiseCode ?? '').trim();
+    if (/^\d{11}$/.test(curUdise)) {
+      saveSchoolVault(curUdise, state.school.session, {
+        students: state.students,
+        marks: state.marks,
+        settings: state.settings,
+        syncMeta: state.syncMeta,
+      });
+    }
+    deletedIdsRef.current = [];
+    lastPushedAtRef.current = null;
+    setSyncNotice(null);
+    setAdminOnlyMode(false);
+    setState({
+      school: {
+        ...DEFAULT_SCHOOL,
+        district: state.school.district || 'बेमेतरा',
+        block: state.school.block || 'साजा',
+        cluster: state.school.cluster || 'मोहतरा',
+        schoolName: '',
+        udiseCode: '',
+        session: state.school.session || '2026-27',
+        setupCompleted: false,
+      },
+      settings: { ...DEFAULT_SETTINGS },
+      students: [],
+      marks: {},
+      syncMeta: { isSynced: true, lastSyncedAt: null },
+    });
   };
 
   const handleAddStudent = (student: Student) => {
@@ -360,6 +420,46 @@ export default function App() {
   };
 
   const handleUpdateSchool = (school: SchoolProfile) => {
+    const prevUdise = (state.school.udiseCode ?? '').trim();
+    const newUdise = (school.udiseCode ?? '').trim();
+    const prevSession = (state.school.session ?? '').trim() || '2026-27';
+    const newSession = (school.session ?? '').trim() || '2026-27';
+
+    const switchingToDifferentSchool =
+      /^\d{11}$/.test(prevUdise) && newUdise !== prevUdise;
+    const switchingSession =
+      /^\d{11}$/.test(prevUdise) && newSession !== prevSession;
+
+    if (switchingToDifferentSchool || switchingSession) {
+      // Save old school's dataset in its isolated vault before switching
+      saveSchoolVault(prevUdise, prevSession, {
+        students: state.students,
+        marks: state.marks,
+        settings: state.settings,
+        syncMeta: state.syncMeta,
+      });
+
+      deletedIdsRef.current = [];
+      lastPushedAtRef.current = null;
+
+      // Load ONLY the target school's own vault — or completely BLANK if brand new!
+      const targetVault = loadSchoolVault(newUdise, newSession);
+      setState({
+        school,
+        settings: targetVault?.settings ?? { ...DEFAULT_SETTINGS },
+        students: targetVault?.students ?? [],
+        marks: targetVault?.marks ?? {},
+        syncMeta: targetVault?.syncMeta ?? { isSynced: true, lastSyncedAt: null },
+      });
+
+      setSyncNotice({
+        type: 'success',
+        text: `नई शाला (${school.schoolName} • UDISE: ${newUdise || 'नया'} • सत्र ${newSession}) लोड की गई। पुरानी शाला का डेटा अलग सुरक्षित है।`,
+      });
+      return;
+    }
+
+    // Same school profile edit (e.g. fixing spelling or adding UDISE for the first time)
     setState((prev) => ({
       ...prev,
       school,
@@ -521,6 +621,14 @@ export default function App() {
               {state.school.cluster} • {state.school.block}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={handleSwitchSchool}
+            className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 border border-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            अन्य शाला खोलें (Switch School)
+          </button>
         </div>
       </aside>
 
@@ -774,6 +882,7 @@ export default function App() {
               marks={state.marks}
               syncMeta={state.syncMeta}
               onUpdateSchool={handleUpdateSchool}
+              onSwitchSchool={handleSwitchSchool}
               onUpdateSettings={handleUpdateSettings}
               onRestoreState={handleRestoreState}
               onLoadDemoData={handleLoadDemoData}
