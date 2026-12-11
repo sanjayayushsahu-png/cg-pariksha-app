@@ -202,15 +202,29 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           </div>
 
           <div>
-            <label className="block text-sm font-bold text-slate-700 mb-1.5">
-              5. यूडाइस कोड (UDISE Code — ऑनलाइन क्लाउड सिंक हेतु आवश्यक)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-sm font-bold text-slate-700">
+                5. यूडाइस कोड (11 अंकों का UDISE Code)
+              </label>
+              <span
+                className={`text-xs font-extrabold ${
+                  udiseCode.length === 11
+                    ? 'text-emerald-600'
+                    : udiseCode.length > 0
+                      ? 'text-rose-600'
+                      : 'text-slate-400'
+                }`}
+              >
+                {udiseCode.length}/11 अंक {udiseCode.length === 11 ? '✓' : ''}
+              </span>
+            </div>
             <input
               type="text"
               inputMode="numeric"
+              maxLength={11}
               value={udiseCode}
-              onChange={(e) => setUdiseCode(e.target.value)}
-              placeholder="11 अंकों का UDISE कोड (जैसे: 22230401201)"
+              onChange={(e) => setUdiseCode(e.target.value.replace(/\D/g, '').slice(0, 11))}
+              placeholder="11 अंकों का UDISE कोड (जैसे: 22231200602)"
               className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
             />
           </div>

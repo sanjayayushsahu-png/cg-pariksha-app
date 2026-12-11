@@ -213,12 +213,13 @@ export default function App() {
     void runCloudSync(true);
   }, [runCloudSync]);
 
-  // 1. Live Supabase Realtime subscription + initial pull + 15s fallback sync for same school (UDISE + Session)
+  // 1. Live Supabase Realtime subscription + initial pull + 15s fallback sync for same school (valid 11-digit UDISE + Session)
   const activeUdise = (state.school.udiseCode ?? '').trim();
+  const isValidUdise = /^\d{11}$/.test(activeUdise);
   const activeSession = (state.school.session ?? '').trim() || '2026-27';
 
   useEffect(() => {
-    if (!state.school.setupCompleted || !activeUdise || !isOnline) {
+    if (!state.school.setupCompleted || !isValidUdise || !isOnline) {
       setRealtimeConnected(false);
       return;
     }
@@ -250,15 +251,16 @@ export default function App() {
       window.clearInterval(pollId);
       setRealtimeConnected(false);
     };
-  }, [state.school.setupCompleted, activeUdise, activeSession, isOnline, applyRemoteCloudRecord]);
+  }, [state.school.setupCompleted, activeUdise, isValidUdise, activeSession, isOnline, applyRemoteCloudRecord]);
 
-  // 2. Automatic debounced background sync (1.5s after any edit) when Online & UDISE configured
+  // 2. Automatic debounced background sync (1.5s after any edit) when Online, valid 11-digit UDISE, and at least 1 student exists
   useEffect(() => {
     if (
       !state.school.setupCompleted ||
-      !activeUdise ||
+      !isValidUdise ||
       !isOnline ||
-      state.syncMeta.isSynced
+      state.syncMeta.isSynced ||
+      state.students.length === 0
     ) {
       return;
     }
@@ -266,7 +268,7 @@ export default function App() {
       void runCloudSync(false);
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [state, activeUdise, isOnline, runCloudSync]);
+  }, [state, isValidUdise, isOnline, runCloudSync]);
 
   const handleOnboardingComplete = (profile: SchoolProfile, loadDemo: boolean) => {
     if (loadDemo) {

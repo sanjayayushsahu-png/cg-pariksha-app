@@ -90,13 +90,18 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
       showMessage('error', 'कृपया जिला, विकासखंड, संकुल और स्कूल का नाम सभी भरें।');
       return;
     }
+    const cleanUdise = udiseCode.replace(/\D/g, '').slice(0, 11);
+    if (cleanUdise && cleanUdise.length !== 11) {
+      showMessage('error', `यूडाइस कोड ठीक 11 अंकों का होना चाहिए (अभी ${cleanUdise.length} अंक हैं)।`);
+      return;
+    }
     onUpdateSchool({
       district: district.trim(),
       block: block.trim(),
       cluster: cluster.trim(),
       schoolName: schoolName.trim(),
       session: session.trim() || '2026-27',
-      udiseCode: udiseCode.trim(),
+      udiseCode: cleanUdise,
       setupCompleted: true,
     });
     showMessage('success', 'शाला का विवरण सफलतापूर्वक अपडेट कर दिया गया है।');
@@ -279,15 +284,30 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
           </div>
 
           <div className="max-w-xs">
-            <label className="block text-xs font-bold text-slate-600 mb-1">
-              यूडाइस कोड (UDISE Code - वैकल्पिक)
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-bold text-slate-600">
+                यूडाइस कोड (11 अंकों का UDISE Code)
+              </label>
+              <span
+                className={`text-[11px] font-extrabold ${
+                  udiseCode.length === 11
+                    ? 'text-emerald-600'
+                    : udiseCode.length > 0
+                      ? 'text-rose-600'
+                      : 'text-slate-400'
+                }`}
+              >
+                {udiseCode.length}/11 अंक
+              </span>
+            </div>
             <input
               type="text"
+              inputMode="numeric"
+              maxLength={11}
               value={udiseCode}
-              onChange={(e) => setUdiseCode(e.target.value)}
+              onChange={(e) => setUdiseCode(e.target.value.replace(/\D/g, '').slice(0, 11))}
               placeholder="11 अंकों का UDISE कोड"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
             />
           </div>
 

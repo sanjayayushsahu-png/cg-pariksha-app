@@ -134,6 +134,14 @@ export async function syncSchoolDataToCloud(
     };
   }
 
+  if (!/^\d{11}$/.test(udise)) {
+    return {
+      ok: false,
+      missingProfileField: true,
+      message: `अमान्य UDISE कोड (${udise.length} अंक)! कृपया सेटिंग्स में सही 11 अंकों का UDISE कोड दर्ज करें।`,
+    };
+  }
+
   const nowIso = new Date().toISOString();
 
   try {
