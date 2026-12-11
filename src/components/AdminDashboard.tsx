@@ -623,7 +623,7 @@ export const AdminDashboard: React.FC = () => {
             type="button"
             onClick={() => {
               setLoginRoleHint('cac');
-              setUsernameInput('');
+              setUsernameInput('मोहतरा');
               setAuthError('');
             }}
             className={`min-h-[42px] rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
@@ -643,23 +643,30 @@ export const AdminDashboard: React.FC = () => {
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              यूज़रनेम / लॉग-इन आईडी (Username)
-            </label>
-            <input
-              type="text"
-              value={usernameInput}
-              onChange={(e) => setUsernameInput(e.target.value)}
-              placeholder={
-                loginRoleHint === 'block_admin'
-                  ? 'जैसे: admin'
-                  : 'संकुल का नाम (जैसे: mohtara, banranka)'
-              }
-              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-base font-bold outline-none"
-              required
-            />
-          </div>
+          {loginRoleHint === 'cac' ? (
+            <div>
+              <ClusterSelect
+                label="अपना संकुल चुनें (44 संकुल साजा)"
+                value={usernameInput}
+                onChange={setUsernameInput}
+                required
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                यूज़रनेम / लॉग-इन आईडी (Username)
+              </label>
+              <input
+                type="text"
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="जैसे: admin"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-base font-bold outline-none"
+                required
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">

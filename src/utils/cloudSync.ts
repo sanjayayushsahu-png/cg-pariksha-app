@@ -338,40 +338,83 @@ export async function deleteSyncedSchoolRecord(
 const FALLBACK_ADMIN_PIN =
   (import.meta.env.VITE_ADMIN_PIN as string | undefined)?.trim() || '2611';
 
+const PDF_SPELLING_TO_USERNAME: Record<string, string> = {
+  mohatara: 'mohtara',
+  belatara: 'beltara',
+  boysthankha: 'boysthankhamaria',
+  chechainmeta: 'chechanmeta',
+  chilfee: 'chilfi',
+  'chilfee(saja)': 'chilfi',
+  chilfeesaja: 'chilfi',
+  girlsthankha: 'girlsthankhmaria',
+  harduwa: 'hardua',
+  khanhera: 'kanhera',
+  nawagaonkal: 'nawgaonkala',
+  nawagaonkala: 'nawgaonkala',
+  padumsra: 'padumsara',
+  pathrikala: 'pathrrikala',
+};
+
+const ALT_PIN_BY_USERNAME: Record<string, string[]> = {
+  mohtara: ['moha1234'],
+  beltara: ['bela1234'],
+  kanhera: ['khan1234'],
+  nawgaonkala: ['nawa1234'],
+};
+
 export async function authenticateAdminUser(
-  username: string,
+  usernameOrCluster: string,
   pin: string
 ): Promise<{ ok: boolean; user?: AdminUser; message?: string }> {
-  // Normalize spaces so "boys devkar" and "boysdevkar" both work cleanly
-  const cleanUser = username.trim().toLowerCase().replace(/\s+/g, '');
+  const rawInput = usernameOrCluster.trim();
+  const compactLower = rawInput.toLowerCase().replace(/\s+/g, '');
+  const mappedUsername = PDF_SPELLING_TO_USERNAME[compactLower] ?? compactLower;
   const cleanPin = pin.trim().toLowerCase();
-  if (!cleanUser || !cleanPin) {
-    return { ok: false, message: 'कृपया यूज़रनेम और पासवर्ड दोनों दर्ज करें।' };
+
+  if (!rawInput || !cleanPin) {
+    return { ok: false, message: 'कृपया संकुल / यूज़रनेम और पासवर्ड दोनों दर्ज करें।' };
   }
 
   if (isSupabaseConfigured && supabase && (typeof navigator === 'undefined' || navigator.onLine)) {
     try {
+      // Match by username (or PDF spelling alias), Hindi cluster name, or mobile number
       const { data, error } = await supabase
         .from('admin_users')
         .select('*')
-        .ilike('username', cleanUser)
-        .ilike('pin', cleanPin)
-        .maybeSingle();
+        .or(
+          `username.ilike.${mappedUsername},cluster.eq.${rawInput},mobile.eq.${compactLower}`
+        )
+        .limit(5);
 
-      if (!error && data) {
-        const user = data as AdminUser;
-        if (!user.is_active) {
-          return {
-            ok: false,
-            message: 'यह खाता निष्क्रिय (Inactive) किया गया है। कृपया ब्लॉक एडमिन से संपर्क करें।',
-          };
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const users = data as AdminUser[];
+        const matched = users.find((u) => {
+          const storedPin = (u.pin || '').trim().toLowerCase();
+          const altPins = ALT_PIN_BY_USERNAME[u.username.toLowerCase()] ?? [];
+          return storedPin === cleanPin || altPins.includes(cleanPin);
+        });
+
+        if (matched) {
+          if (!matched.is_active) {
+            return {
+              ok: false,
+              message:
+                'यह खाता निष्क्रिय (Inactive) किया गया है। कृपया ब्लॉक एडमिन से संपर्क करें।',
+            };
+          }
+          return { ok: true, user: matched };
         }
-        return { ok: true, user };
-      }
-      if (!error && !data) {
+
         return {
           ok: false,
-          message: 'गलत यूज़रनेम या पासवर्ड! कृपया सही विवरण दर्ज करें।',
+          message: 'पासवर्ड गलत है! कृपया सही पासवर्ड दर्ज करें (जैसे: संकुल के शुरू के 4 अक्षर + 1234)।',
+        };
+      }
+
+      if (!error) {
+        return {
+          ok: false,
+          message: 'यह संकुल / यूज़रनेम नहीं मिला। कृपया सूची से सही संकुल चुनें।',
         };
       }
     } catch {
@@ -380,7 +423,7 @@ export async function authenticateAdminUser(
   }
 
   // Offline / fallback check for Block Admin
-  if (cleanUser === 'admin' && cleanPin === FALLBACK_ADMIN_PIN.toLowerCase()) {
+  if (mappedUsername === 'admin' && cleanPin === FALLBACK_ADMIN_PIN.toLowerCase()) {
     return {
       ok: true,
       user: {
