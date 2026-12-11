@@ -10,16 +10,19 @@ import {
   Sparkles,
   Lock,
   Unlock,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface OnboardingScreenProps {
   initialSchool: SchoolProfile;
   onComplete: (profile: SchoolProfile, loadDemo: boolean) => void;
+  onOpenAdminPortal: () => void;
 }
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   initialSchool,
   onComplete,
+  onOpenAdminPortal,
 }) => {
   const [district, setDistrict] = useState(initialSchool.district || 'बेमेतरा');
   const [block, setBlock] = useState(initialSchool.block || 'साजा');
@@ -70,9 +73,19 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight drop-shadow-xs">
             स्मार्ट पाठशाला — परीक्षा पोर्टल
           </h1>
-          <p className="text-white/95 text-sm sm:text-base mt-1.5 font-medium">
+          <p className="text-blue-100 text-sm sm:text-base mt-1.5 font-medium">
             प्रारंभिक शाला सेटअप — विकासखंड साजा, जिला बेमेतरा (44 संकुल पूर्व-लोडेड)
           </p>
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={onOpenAdminPortal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-sky-800 hover:bg-sky-50 font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-sky-600" />
+              ब्लॉक एडमिन / संकुल (CAC) सीधा लॉग-इन करें
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 sm:p-8 space-y-5">

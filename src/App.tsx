@@ -73,6 +73,7 @@ const NAV_ITEMS: {
 export default function App() {
   const [state, setState] = useState<PersistedState>(() => getInitialState());
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [adminOnlyMode, setAdminOnlyMode] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -403,10 +404,45 @@ export default function App() {
   };
 
   if (!state.school.setupCompleted) {
+    if (adminOnlyMode) {
+      return (
+        <div className="min-h-screen bg-[#F4F7FB] text-slate-900">
+          <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-xs">
+            <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 p-0.5 shrink-0">
+                  <BrandLogo className="w-full h-full" />
+                </div>
+                <div className="leading-tight min-w-0">
+                  <div className="font-extrabold text-sm sm:text-base text-slate-900 truncate">
+                    स्मार्ट पाठशाला — ब्लॉक / संकुल पोर्टल
+                  </div>
+                  <div className="text-[11px] font-bold text-sky-600">
+                    विकासखंड साजा • जिला बेमेतरा
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminOnlyMode(false)}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm cursor-pointer shrink-0"
+              >
+                ← शाला सेटअप पर जाएं
+              </button>
+            </div>
+          </header>
+          <main className="max-w-7xl mx-auto p-3.5 sm:p-6">
+            <AdminDashboard />
+          </main>
+        </div>
+      );
+    }
+
     return (
       <OnboardingScreen
         initialSchool={state.school}
         onComplete={handleOnboardingComplete}
+        onOpenAdminPortal={() => setAdminOnlyMode(true)}
       />
     );
   }

@@ -13,9 +13,12 @@ import {
   computeStudentConsolidatedResult,
   computeStudentExamResult,
   EXAM_TYPES,
+  formatPercent,
   getClassLabel,
   getExamLabel,
+  getGradeBadgeClass,
   GRADE_SCALE,
+  sortStudents,
 } from '../utils/academic';
 import { DEFAULT_SETTINGS } from '../utils/storage';
 import {
@@ -50,6 +53,8 @@ import {
   UserCog,
   KeyRound,
   Download,
+  Database,
+  X,
 } from 'lucide-react';
 
 type AdminExamFilter = ExamType | 'consolidated';
@@ -104,6 +109,10 @@ export const AdminDashboard: React.FC = () => {
     text: string;
   } | null>(null);
   const [showPins, setShowPins] = useState<Record<string, boolean>>({});
+
+  // Read-only school detailed viewer modal
+  const [viewingRecord, setViewingRecord] = useState<CloudSchoolRecord | null>(null);
+  const [viewClassFilter, setViewClassFilter] = useState<ClassNum | 'all'>('all');
 
   // Change own password state
   const [showChangePwd, setShowChangePwd] = useState(false);
@@ -264,6 +273,111 @@ export const AdminDashboard: React.FC = () => {
       setAdminUsers((prev) => prev.filter((item) => item.id !== u.id));
       setUserActionMsg({ type: 'success', text: 'खाता हटा दिया गया।' });
     }
+  };
+
+  const handleResetUserPassword = async (u: AdminUser) => {
+    const newPinVal = window.prompt(
+      `"${u.name}" (${u.username}) के लिए नया पासवर्ड दर्ज करें (न्यूनतम 4 अक्षर/अंक):`,
+      u.pin
+    );
+    if (!newPinVal || !newPinVal.trim()) return;
+    if (newPinVal.trim().length < 4) {
+      setUserActionMsg({
+        type: 'error',
+        text: 'नया पासवर्ड कम से कम 4 अक्षर/अंक का होना चाहिए।',
+      });
+      return;
+    }
+    const res = await updateAdminUserPin(u.id, newPinVal.trim());
+    if (!res.ok) {
+      setUserActionMsg({ type: 'error', text: res.message ?? 'रीसेट विफल रहा।' });
+      return;
+    }
+    setAdminUsers((prev) =>
+      prev.map((item) => (item.id === u.id ? { ...item, pin: newPinVal.trim() } : item))
+    );
+    setUserActionMsg({
+      type: 'success',
+      text: `"${u.name}" (${u.username}) का पासवर्ड सफलतापूर्वक बदल दिया गया!`,
+    });
+  };
+
+  const handleExportSingleSchoolExcel = (record: CloudSchoolRecord) => {
+    const allStudents = sortStudents(
+      Array.isArray(record.students_data) ? record.students_data : [],
+      'roll'
+    );
+    const marks = record.marks_data ?? {};
+    const settings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...(record.settings_data ?? {}),
+    };
+
+    const rows = allStudents.map((stu, idx) => {
+      const cRes = computeStudentConsolidatedResult(stu, marks, settings);
+      return {
+        'क्र.': idx + 1,
+        'कक्षा': getClassLabel(stu.classNum),
+        'रोल नं.': stu.rollNo || '-',
+        'विद्यार्थी का नाम': stu.name,
+        'लिंग': stu.gender === 'girl' ? 'बालिका' : 'बालक',
+        'पिता का नाम': stu.fatherName,
+        'जन्म तिथि': stu.dob,
+        'त्रैमासिक योग': cRes.quarterly.hasAnyMark
+          ? `${cRes.quarterly.grandTotal}/${cRes.quarterly.maxGrandTotal}`
+          : '-',
+        'त्रैमासिक ग्रेड': cRes.quarterly.grade,
+        'अर्धवार्षिक योग': cRes.halfYearly.hasAnyMark
+          ? `${cRes.halfYearly.grandTotal}/${cRes.halfYearly.maxGrandTotal}`
+          : '-',
+        'अर्धवार्षिक ग्रेड': cRes.halfYearly.grade,
+        'वार्षिक योग': cRes.annual.hasAnyMark
+          ? `${cRes.annual.grandTotal}/${cRes.annual.maxGrandTotal}`
+          : '-',
+        'वार्षिक ग्रेड': cRes.annual.grade,
+        'समेकित योग (25+25+50)': cRes.hasAnyMark
+          ? `${cRes.consolidatedTotal}/${cRes.consolidatedMax}`
+          : '-',
+        'समेकित %':
+          cRes.consolidatedPercentage !== null
+            ? Number(cRes.consolidatedPercentage.toFixed(2))
+            : '-',
+        'समग्र ग्रेड': cRes.consolidatedGrade,
+      };
+    });
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'विद्यालय_संपूर्ण_डेटा');
+    const safeName = (record.school_name || record.udise_code).replace(/[\\/:*?"<>|]/g, '_');
+    XLSX.writeFile(wb, `${safeName}_${record.academic_session}_रिपोर्ट.xlsx`);
+  };
+
+  const handleDownloadCloudBackup = () => {
+    const scopeRecords = gradationRows.map((r) => r.record);
+    if (scopeRecords.length === 0) return;
+    const backupPayload = {
+      version: 1,
+      backupType: isBlockAdmin ? 'block_admin_full_cloud_backup' : 'cac_cluster_cloud_backup',
+      exportedAt: new Date().toISOString(),
+      exportedBy: currentUser?.username,
+      clusterScope: isCAC ? currentUser?.cluster : 'ALL_CLUSTERS',
+      totalSchools: scopeRecords.length,
+      schools: scopeRecords,
+      ...(isBlockAdmin ? { adminUsers } : {}),
+    };
+    const blob = new Blob([JSON.stringify(backupPayload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStr = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = isCAC
+      ? `संकुल_${currentUser?.cluster || 'CAC'}_क्लाउड_बैकअप_${dateStr}.json`
+      : `विकासखंड_संपूर्ण_क्लाउड_बैकअप_${dateStr}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleChangeOwnPassword = async (e: React.FormEvent) => {
@@ -697,7 +811,7 @@ export const AdminDashboard: React.FC = () => {
 
           {loginRoleHint === 'cac' && (
             <p className="text-[11px] text-center text-slate-500">
-              संकुल ID: संकुल का अंग्रेजी नाम (जैसे <strong>mohtara</strong>) | पासवर्ड: शुरू के 4 अक्षर + 1234 (जैसे <strong>moht1234</strong>)
+              पासवर्ड: संकुल के शुरू के 4 अक्षर + 1234 (जैसे <strong>moht1234</strong>) • पासवर्ड भूलने पर ब्लॉक एडमिन से रीसेट करवाएं।
             </p>
           )}
         </form>
@@ -887,6 +1001,16 @@ export const AdminDashboard: React.FC = () => {
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                   {isCAC ? 'संकुल रिपोर्ट Excel (.xlsx)' : 'विकासखंड रिपोर्ट Excel (.xlsx)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadCloudBackup}
+                  disabled={gradationRows.length === 0}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-bold text-sm flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  title="सभी सिंक किए गए स्कूलों का ऑफलाइन JSON बैकअप सुरक्षित रखें"
+                >
+                  <Database className="w-4 h-4" />
+                  क्लाउड बैकअप (.JSON)
                 </button>
               </div>
             </div>
@@ -1084,7 +1208,7 @@ export const AdminDashboard: React.FC = () => {
                         </th>
                       ))}
                       <th className="px-2 py-3 font-extrabold">अंतिम सिंक</th>
-                      {isBlockAdmin && <th className="px-2 py-3 font-extrabold">हटाएं</th>}
+                      <th className="px-2 py-3 font-extrabold">डेटा देखें / डाउनलोड</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1117,18 +1241,39 @@ export const AdminDashboard: React.FC = () => {
                         <td className="px-2 py-2.5 font-mono text-[10px] text-slate-500 whitespace-nowrap">
                           {formatSyncTimestamp(row.record.updated_at)}
                         </td>
-                        {isBlockAdmin && (
-                          <td className="px-2 py-2.5">
+                        <td className="px-2 py-2.5">
+                          <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => handleDeleteRecord(row.record)}
-                              className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
-                              title="यह रिकॉर्ड क्लाउड से हटाएं"
+                              onClick={() => {
+                                setViewingRecord(row.record);
+                                setViewClassFilter('all');
+                              }}
+                              className="px-2 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                              title="केवल देखने हेतु (Read-Only) सभी छात्र व अंक खोलें"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Eye className="w-3.5 h-3.5" /> देखें
                             </button>
-                          </td>
-                        )}
+                            <button
+                              type="button"
+                              onClick={() => handleExportSingleSchoolExcel(row.record)}
+                              className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+                              title="इस स्कूल का पूरा Excel डाउनलोड करें"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                            {isBlockAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRecord(row.record)}
+                                className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition cursor-pointer"
+                                title="यह रिकॉर्ड क्लाउड से हटाएं"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))}
 
@@ -1145,7 +1290,7 @@ export const AdminDashboard: React.FC = () => {
                           {totals.grades[g.grade] || 0}
                         </td>
                       ))}
-                      <td colSpan={isBlockAdmin ? 2 : 1} className="px-2 py-3 text-emerald-700">
+                      <td colSpan={2} className="px-2 py-3 text-emerald-700">
                         उत्तीर्ण: {totals.passPct}%
                       </td>
                     </tr>
@@ -1394,21 +1539,164 @@ export const AdminDashboard: React.FC = () => {
                         </button>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        {u.username !== 'admin' ? (
+                        <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => handleDeleteUser(u)}
-                            className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
-                            title="हटाएं"
+                            onClick={() => handleResetUserPassword(u)}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            title="पासवर्ड रीसेट करें"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <KeyRound className="w-3.5 h-3.5" /> रीसेट
                           </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400 font-semibold">मुख्य खाता</span>
-                        )}
+                          {u.username !== 'admin' && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(u)}
+                              className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                              title="हटाएं"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= READ-ONLY SCHOOL DETAILED DATA MODAL ================= */}
+      {viewingRecord && (
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white w-full max-w-5xl max-h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-4 bg-sky-700 text-white flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-extrabold text-base sm:text-lg truncate">
+                    {viewingRecord.school_name}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold">
+                    केवल देखने हेतु (Read-Only)
+                  </span>
+                </div>
+                <p className="text-xs text-sky-100 mt-0.5">
+                  संकुल: {viewingRecord.cluster} • UDISE: {viewingRecord.udise_code} • सत्र:{' '}
+                  {viewingRecord.academic_session}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingRecord(null)}
+                className="p-2 rounded-xl hover:bg-white/15 cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <select
+                value={viewClassFilter}
+                onChange={(e) =>
+                  setViewClassFilter(
+                    e.target.value === 'all' ? 'all' : (Number(e.target.value) as ClassNum)
+                  )
+                }
+                className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-slate-800"
+              >
+                <option value="all">सभी कक्षाएं ({viewingRecord.students_data?.length ?? 0} छात्र)</option>
+                {CLASS_LIST.map((cls) => (
+                  <option key={cls} value={cls}>
+                    {getClassLabel(cls)} (
+                    {(viewingRecord.students_data ?? []).filter((s) => s.classNum === cls).length})
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => handleExportSingleSchoolExcel(viewingRecord)}
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                इस स्कूल का Excel डाउनलोड करें (.xlsx)
+              </button>
+            </div>
+
+            <div className="overflow-auto flex-1">
+              <table className="w-full text-xs border-collapse text-left">
+                <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 border-b border-slate-200">
+                  <tr>
+                    <th className="px-3 py-2.5 font-bold">क्र.</th>
+                    <th className="px-3 py-2.5 font-bold">कक्षा</th>
+                    <th className="px-3 py-2.5 font-bold">रोल</th>
+                    <th className="px-3 py-2.5 font-bold">विद्यार्थी / पिता का नाम</th>
+                    <th className="px-2 py-2.5 text-center font-bold">त्रैमासिक</th>
+                    <th className="px-2 py-2.5 text-center font-bold">अर्धवार्षिक</th>
+                    <th className="px-2 py-2.5 text-center font-bold">वार्षिक</th>
+                    <th className="px-2 py-2.5 text-center font-bold">समेकित %</th>
+                    <th className="px-2 py-2.5 text-center font-bold">ग्रेड</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {sortStudents(
+                    (viewingRecord.students_data ?? []).filter(
+                      (s) => viewClassFilter === 'all' || s.classNum === viewClassFilter
+                    ),
+                    'roll'
+                  ).map((stu, idx) => {
+                    const marks = viewingRecord.marks_data ?? {};
+                    const settings: AppSettings = {
+                      ...DEFAULT_SETTINGS,
+                      ...(viewingRecord.settings_data ?? {}),
+                    };
+                    const cRes = computeStudentConsolidatedResult(stu, marks, settings);
+                    return (
+                      <tr key={stu.id} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 font-mono text-slate-500">{idx + 1}</td>
+                        <td className="px-3 py-2 font-bold text-sky-800">
+                          {getClassLabel(stu.classNum)}
+                        </td>
+                        <td className="px-3 py-2 font-mono">{stu.rollNo || '-'}</td>
+                        <td className="px-3 py-2">
+                          <div className="font-bold text-slate-900">{stu.name}</div>
+                          <div className="text-[10px] text-slate-500">
+                            पिता: {stu.fatherName} • {stu.gender === 'girl' ? 'बालिका' : 'बालक'}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2 text-center font-semibold">
+                          {cRes.quarterly.hasAnyMark
+                            ? `${cRes.quarterly.grandTotal}/${cRes.quarterly.maxGrandTotal}`
+                            : '-'}
+                        </td>
+                        <td className="px-2 py-2 text-center font-semibold">
+                          {cRes.halfYearly.hasAnyMark
+                            ? `${cRes.halfYearly.grandTotal}/${cRes.halfYearly.maxGrandTotal}`
+                            : '-'}
+                        </td>
+                        <td className="px-2 py-2 text-center font-semibold">
+                          {cRes.annual.hasAnyMark
+                            ? `${cRes.annual.grandTotal}/${cRes.annual.maxGrandTotal}`
+                            : '-'}
+                        </td>
+                        <td className="px-2 py-2 text-center font-extrabold text-slate-900">
+                          {formatPercent(cRes.consolidatedPercentage)}
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded border font-extrabold text-xs ${getGradeBadgeClass(
+                              cRes.consolidatedGrade
+                            )}`}
+                          >
+                            {cRes.consolidatedGrade}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
