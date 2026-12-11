@@ -78,6 +78,27 @@ export function loadSchoolVault(
   }
 }
 
+/** Completely removes a specific school's local vault cache */
+export function clearSchoolVault(udiseCode: string, session: string): void {
+  const u = udiseCode.trim();
+  if (!/^\d{11}$/.test(u)) return;
+  const key = makeVaultKey(u, session);
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore errors
+  }
+  openIDB().then((db) => {
+    if (!db) return;
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(key);
+    } catch {
+      // Ignore IDB errors
+    }
+  });
+}
+
 export const DEFAULT_SCHOOL: SchoolProfile = {
   district: 'बेमेतरा',
   block: 'साजा',

@@ -8,6 +8,7 @@ import {
   Student,
 } from './types';
 import {
+  clearSchoolVault,
   createSampleDemoData,
   DEFAULT_SCHOOL,
   DEFAULT_SETTINGS,
@@ -304,8 +305,12 @@ export default function App() {
       return;
     }
 
-    // Strictly load ONLY this school's own local vault (if any), NEVER previous school's data!
-    const vault = loadSchoolVault(newUdise, newSession);
+    // When Online: ALWAYS start 100% BLANK and let live cloud fetch pull ONLY this school's real cloud record.
+    // When Offline: restore this school's own isolated local vault (if any), never another school's data.
+    const vault = !isOnline ? loadSchoolVault(newUdise, newSession) : null;
+    if (isOnline && /^\d{11}$/.test(newUdise)) {
+      clearSchoolVault(newUdise, newSession);
+    }
     setState({
       school: profile,
       settings: vault?.settings ?? { ...DEFAULT_SETTINGS },
@@ -442,8 +447,12 @@ export default function App() {
       deletedIdsRef.current = [];
       lastPushedAtRef.current = null;
 
-      // Load ONLY the target school's own vault — or completely BLANK if brand new!
-      const targetVault = loadSchoolVault(newUdise, newSession);
+      // When Online: start 100% BLANK and pull ONLY the new school's cloud record.
+      // When Offline: load target school's own local vault if present.
+      const targetVault = !isOnline ? loadSchoolVault(newUdise, newSession) : null;
+      if (isOnline && /^\d{11}$/.test(newUdise)) {
+        clearSchoolVault(newUdise, newSession);
+      }
       setState({
         school,
         settings: targetVault?.settings ?? { ...DEFAULT_SETTINGS },
@@ -497,11 +506,15 @@ export default function App() {
   };
 
   const handleResetAllData = () => {
+    const u = (state.school.udiseCode ?? '').trim();
+    if (/^\d{11}$/.test(u)) {
+      clearSchoolVault(u, state.school.session);
+    }
     setState((prev) => ({
       ...prev,
       students: [],
       marks: {},
-      syncMeta: { ...prev.syncMeta, isSynced: false },
+      syncMeta: { isSynced: true, lastSyncedAt: null },
     }));
   };
 
