@@ -336,16 +336,17 @@ export async function deleteSyncedSchoolRecord(
 /* ================= BLOCK ADMIN & CAC SUB-ADMIN MANAGEMENT ================= */
 
 const FALLBACK_ADMIN_PIN =
-  (import.meta.env.VITE_ADMIN_PIN as string | undefined)?.trim() || '1234';
+  (import.meta.env.VITE_ADMIN_PIN as string | undefined)?.trim() || '2611';
 
 export async function authenticateAdminUser(
   username: string,
   pin: string
 ): Promise<{ ok: boolean; user?: AdminUser; message?: string }> {
-  const cleanUser = username.trim().toLowerCase();
-  const cleanPin = pin.trim();
+  // Normalize spaces so "boys devkar" and "boysdevkar" both work cleanly
+  const cleanUser = username.trim().toLowerCase().replace(/\s+/g, '');
+  const cleanPin = pin.trim().toLowerCase();
   if (!cleanUser || !cleanPin) {
-    return { ok: false, message: 'कृपया यूज़रनेम और पिन दोनों दर्ज करें।' };
+    return { ok: false, message: 'कृपया यूज़रनेम और पासवर्ड दोनों दर्ज करें।' };
   }
 
   if (isSupabaseConfigured && supabase && (typeof navigator === 'undefined' || navigator.onLine)) {
@@ -354,7 +355,7 @@ export async function authenticateAdminUser(
         .from('admin_users')
         .select('*')
         .ilike('username', cleanUser)
-        .eq('pin', cleanPin)
+        .ilike('pin', cleanPin)
         .maybeSingle();
 
       if (!error && data) {
@@ -368,27 +369,9 @@ export async function authenticateAdminUser(
         return { ok: true, user };
       }
       if (!error && !data) {
-        // Also allow fallback master admin if not yet present in DB
-        if (cleanUser === 'admin' && cleanPin === FALLBACK_ADMIN_PIN) {
-          return {
-            ok: true,
-            user: {
-              id: 'default-block-admin',
-              role: 'block_admin',
-              name: 'विकासखंड एडमिन (साजा)',
-              mobile: '',
-              block: 'साजा',
-              cluster: '',
-              username: 'admin',
-              pin: FALLBACK_ADMIN_PIN,
-              is_active: true,
-              created_at: new Date().toISOString(),
-            },
-          };
-        }
         return {
           ok: false,
-          message: 'गलत यूज़रनेम या पिन! कृपया सही विवरण दर्ज करें।',
+          message: 'गलत यूज़रनेम या पासवर्ड! कृपया सही विवरण दर्ज करें।',
         };
       }
     } catch {
@@ -396,8 +379,8 @@ export async function authenticateAdminUser(
     }
   }
 
-  // Offline / fallback check for default Block Admin
-  if (cleanUser === 'admin' && cleanPin === FALLBACK_ADMIN_PIN) {
+  // Offline / fallback check for Block Admin
+  if (cleanUser === 'admin' && cleanPin === FALLBACK_ADMIN_PIN.toLowerCase()) {
     return {
       ok: true,
       user: {
@@ -417,8 +400,31 @@ export async function authenticateAdminUser(
 
   return {
     ok: false,
-    message: 'लॉग-इन विफल! कृपया इंटरनेट कनेक्शन और अपना यूज़रनेम/पिन जाँचें।',
+    message: 'लॉग-इन विफल! कृपया इंटरनेट कनेक्शन और अपना यूज़रनेम/पासवर्ड जाँचें।',
   };
+}
+
+export async function updateAdminUserPin(
+  id: string,
+  newPin: string
+): Promise<{ ok: boolean; message?: string }> {
+  const cleanPin = newPin.trim();
+  if (cleanPin.length < 4) {
+    return { ok: false, message: 'नया पासवर्ड कम से कम 4 अक्षर/अंक का होना चाहिए।' };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+  try {
+    const { error } = await supabase
+      .from('admin_users')
+      .update({ pin: cleanPin })
+      .eq('id', id);
+    if (error) return { ok: false, message: `पासवर्ड बदलने में त्रुटि: ${error.message}` };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'त्रुटि हुई' };
+  }
 }
 
 export async function fetchAdminUsers(): Promise<{

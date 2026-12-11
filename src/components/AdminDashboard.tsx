@@ -27,6 +27,7 @@ import {
   fetchAllSyncedSchools,
   formatSyncTimestamp,
   toggleAdminUserActive,
+  updateAdminUserPin,
 } from '../utils/cloudSync';
 import { ClusterSelect } from './ClusterSelect';
 import {
@@ -47,6 +48,8 @@ import {
   EyeOff,
   BarChart3,
   UserCog,
+  KeyRound,
+  Download,
 } from 'lucide-react';
 
 type AdminExamFilter = ExamType | 'consolidated';
@@ -101,6 +104,13 @@ export const AdminDashboard: React.FC = () => {
     text: string;
   } | null>(null);
   const [showPins, setShowPins] = useState<Record<string, boolean>>({});
+
+  // Change own password state
+  const [showChangePwd, setShowChangePwd] = useState(false);
+  const [oldPwd, setOldPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const isBlockAdmin = currentUser?.role === 'block_admin';
   const isCAC = currentUser?.role === 'cac';
@@ -254,6 +264,63 @@ export const AdminDashboard: React.FC = () => {
       setAdminUsers((prev) => prev.filter((item) => item.id !== u.id));
       setUserActionMsg({ type: 'success', text: 'खाता हटा दिया गया।' });
     }
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    setPwdMsg(null);
+    if (oldPwd.trim().toLowerCase() !== currentUser.pin.trim().toLowerCase()) {
+      setPwdMsg({ type: 'error', text: 'वर्तमान पासवर्ड गलत है।' });
+      return;
+    }
+    if (newPwd.trim().length < 4) {
+      setPwdMsg({ type: 'error', text: 'नया पासवर्ड कम से कम 4 अक्षर/अंक का होना चाहिए।' });
+      return;
+    }
+    if (newPwd.trim() !== confirmPwd.trim()) {
+      setPwdMsg({ type: 'error', text: 'नया पासवर्ड और पुष्टि पासवर्ड मेल नहीं खाते।' });
+      return;
+    }
+    const res = await updateAdminUserPin(currentUser.id, newPwd.trim());
+    if (!res.ok) {
+      setPwdMsg({ type: 'error', text: res.message ?? 'पासवर्ड अपडेट विफल।' });
+      return;
+    }
+    setCurrentUser({ ...currentUser, pin: newPwd.trim() });
+    setOldPwd('');
+    setNewPwd('');
+    setConfirmPwd('');
+    setPwdMsg({ type: 'success', text: 'पासवर्ड सफलतापूर्वक बदल दिया गया!' });
+    if (isBlockAdmin) void handleLoadAdminUsers();
+  };
+
+  const handleExportCredentialsExcel = () => {
+    if (adminUsers.length === 0) return;
+    const rows = adminUsers.map((u, idx) => ({
+      'क्र.': idx + 1,
+      'भूमिका': u.role === 'block_admin' ? 'ब्लॉक एडमिन' : 'संकुल समन्वयक (CAC)',
+      'संकुल': u.role === 'block_admin' ? 'संपूर्ण विकासखंड साजा' : u.cluster,
+      'प्रभारी का नाम': u.name,
+      'मोबाइल नंबर': u.mobile || '-',
+      'लॉग-इन ID (Username)': u.username,
+      'पासवर्ड (Password)': u.pin,
+      'स्थिति': u.is_active ? 'सक्रिय' : 'निष्क्रिय',
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 24 },
+      { wch: 15 },
+      { wch: 20 },
+      { wch: 16 },
+      { wch: 10 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'CAC_ID_Password_List');
+    XLSX.writeFile(wb, 'साजा_44_संकुल_CAC_आईडी_पासवर्ड.xlsx');
   };
 
   // Scope records strictly to the logged-in CAC's cluster if role === 'cac'
@@ -587,7 +654,7 @@ export const AdminDashboard: React.FC = () => {
               placeholder={
                 loginRoleHint === 'block_admin'
                   ? 'जैसे: admin'
-                  : 'जैसे: cac_mohtara या मोबाइल नंबर'
+                  : 'संकुल का नाम (जैसे: mohtara, banranka)'
               }
               className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-base font-bold outline-none"
               required
@@ -596,19 +663,18 @@ export const AdminDashboard: React.FC = () => {
 
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
-              पिन / पासवर्ड (PIN)
+              पासवर्ड / पिन (Password)
             </label>
             <input
               type="password"
-              inputMode="numeric"
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
               placeholder={
                 loginRoleHint === 'block_admin'
-                  ? 'पिन दर्ज करें (डिफ़ॉल्ट: 1234)'
-                  : 'ब्लॉक एडमिन द्वारा दिया गया पिन'
+                  ? 'एडमिन पासवर्ड दर्ज करें'
+                  : 'जैसे: moht1234 (शुरू के 4 अक्षर + 1234)'
               }
-              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-base font-extrabold tracking-widest outline-none"
+              className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border-2 border-slate-300 focus:border-sky-600 text-base font-extrabold outline-none"
               required
             />
           </div>
@@ -622,13 +688,9 @@ export const AdminDashboard: React.FC = () => {
             {authLoading ? 'जाँच हो रही है...' : 'लॉग-इन करें'}
           </button>
 
-          {loginRoleHint === 'block_admin' ? (
+          {loginRoleHint === 'cac' && (
             <p className="text-[11px] text-center text-slate-500">
-              डिफ़ॉल्ट ब्लॉक एडमिन — यूज़रनेम: <strong>admin</strong> | पिन: <strong>1234</strong>
-            </p>
-          ) : (
-            <p className="text-[11px] text-center text-slate-500">
-              CAC लॉग-इन आईडी व पिन ब्लॉक एडमिन द्वारा "CAC प्रबंधन" से बनाए जाते हैं।
+              संकुल ID: संकुल का अंग्रेजी नाम (जैसे <strong>mohtara</strong>) | पासवर्ड: शुरू के 4 अक्षर + 1234 (जैसे <strong>moht1234</strong>)
             </p>
           )}
         </form>
@@ -709,9 +771,21 @@ export const AdminDashboard: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                setShowChangePwd((prev) => !prev);
+                setPwdMsg(null);
+              }}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" /> पासवर्ड बदलें
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setCurrentUser(null);
                 setRecords([]);
                 setHasFetchedOnce(false);
+                setShowChangePwd(false);
               }}
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
             >
@@ -719,6 +793,62 @@ export const AdminDashboard: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Inline Change Own Password Panel */}
+        {showChangePwd && (
+          <form
+            onSubmit={handleChangeOwnPassword}
+            className="pt-4 border-t border-slate-200 space-y-3"
+          >
+            <div className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <KeyRound className="w-4 h-4 text-amber-600" />
+              अपना पासवर्ड बदलें ({currentUser.username})
+            </div>
+            {pwdMsg && (
+              <div
+                className={`p-2.5 rounded-xl text-xs font-bold ${
+                  pwdMsg.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-rose-50 text-rose-800 border border-rose-200'
+                }`}
+              >
+                {pwdMsg.text}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <input
+                type="password"
+                value={oldPwd}
+                onChange={(e) => setOldPwd(e.target.value)}
+                placeholder="वर्तमान पासवर्ड"
+                className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold"
+                required
+              />
+              <input
+                type="password"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                placeholder="नया पासवर्ड (न्यूनतम 4 अक्षर)"
+                className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold"
+                required
+              />
+              <input
+                type="password"
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
+                placeholder="नया पासवर्ड पुनः लिखें"
+                className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold"
+                required
+              />
+              <button
+                type="submit"
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-sm cursor-pointer"
+              >
+                पासवर्ड सहेजें
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* ================= SUB-TAB A: REPORTS VIEW (BLOCK ADMIN & CAC) ================= */}
@@ -1161,19 +1291,30 @@ export const AdminDashboard: React.FC = () => {
 
           {/* Registered Block Admins & CAC Sub-Admins List */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
                 पंजीकृत ब्लॉक एडमिन एवं संकुल समन्वयक (CAC) सूची ({adminUsers.length})
               </h3>
-              <button
-                type="button"
-                onClick={handleLoadAdminUsers}
-                disabled={usersLoading}
-                className="text-xs font-bold text-sky-700 hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
-                रिफ्रेश
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportCredentialsExcel}
+                  disabled={adminUsers.length === 0}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  सभी ID/Password Excel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLoadAdminUsers}
+                  disabled={usersLoading}
+                  className="text-xs font-bold text-sky-700 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+                  रिफ्रेश
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
