@@ -87,7 +87,7 @@ const SingleProgressCard: React.FC<{
           </div>
           <div className="flex justify-between sm:justify-start sm:gap-2">
             <span className="text-slate-600 font-semibold">जन्म तिथि:</span>
-            <span className="font-mono font-bold text-slate-900">{student.dob}</span>
+            <span className="font-mono font-bold text-slate-900">{student.dob || '-'}</span>
           </div>
         </div>
 

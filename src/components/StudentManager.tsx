@@ -6,6 +6,7 @@ import {
   isValidDOB,
   makeDuplicateKey,
   normalizeDOBInput,
+  normalizePEN,
   sortStudents,
 } from '../utils/academic';
 import { generateId } from '../utils/storage';
@@ -55,6 +56,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
   const [motherName, setMotherName] = useState('');
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState<Gender>('boy');
+  const [pen, setPen] = useState('');
   const [classNum, setClassNum] = useState<ClassNum>(1);
   const [rollNo, setRollNo] = useState('');
   const [formError, setFormError] = useState('');
@@ -65,15 +67,28 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
     setTimeout(() => setToast(''), 3500);
   };
 
+  const getNextAutoRollForClass = (cls: ClassNum): string => {
+    let maxRoll = cls * 100;
+    for (const s of students) {
+      if (s.classNum === cls) {
+        const n = parseInt(s.rollNo, 10);
+        if (!Number.isNaN(n) && n > maxRoll) maxRoll = n;
+      }
+    }
+    return String(maxRoll + 1);
+  };
+
   const openAddForm = () => {
+    const targetCls = filterClass === 'all' ? 1 : filterClass;
     setEditingStudent(null);
     setName('');
     setFatherName('');
     setMotherName('');
     setDob('');
     setGender('boy');
-    setClassNum(filterClass === 'all' ? 1 : filterClass);
-    setRollNo('');
+    setPen('');
+    setClassNum(targetCls);
+    setRollNo(getNextAutoRollForClass(targetCls));
     setFormError('');
     setShowForm(true);
   };
@@ -85,6 +100,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
     setMotherName(stu.motherName);
     setDob(stu.dob);
     setGender(stu.gender ?? 'boy');
+    setPen(stu.pen ?? '');
     setClassNum(stu.classNum);
     setRollNo(stu.rollNo);
     setFormError('');
@@ -99,7 +115,8 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
     const cleanFather = fatherName.trim();
     const cleanMother = motherName.trim();
     const cleanDob = normalizeDOBInput(dob);
-    const cleanRoll = rollNo.trim();
+    const cleanPen = normalizePEN(pen);
+    const cleanRoll = rollNo.trim() || getNextAutoRollForClass(classNum);
 
     if (!cleanName) {
       setFormError('कृपया विद्यार्थी का नाम दर्ज करें।');
@@ -109,21 +126,36 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
       setFormError('कृपया पिता का नाम दर्ज करें।');
       return;
     }
-    if (!isValidDOB(cleanDob)) {
-      setFormError('कृपया सही जन्म तिथि DD/MM/YYYY प्रारूप में दर्ज करें (जैसे: 15/08/2016)।');
+    // DOB is optional; validate format only if entered
+    if (cleanDob && !isValidDOB(cleanDob)) {
+      setFormError('कृपया सही जन्म तिथि DD/MM/YYYY प्रारूप में दर्ज करें या खाली छोड़ दें।');
       return;
     }
 
-    // Duplicate check (Name + Father's Name + DOB)
-    const dupKey = makeDuplicateKey(cleanName, cleanFather, cleanDob);
+    // Duplicate check: PEN first (guaranteed unique!), then Name + Father's Name + Class/DOB
+    if (cleanPen) {
+      const dupPen = students.find(
+        (s) => s.id !== editingStudent?.id && normalizePEN(s.pen) === cleanPen
+      );
+      if (dupPen) {
+        setFormError(
+          `यह PEN नंबर (${cleanPen}) पहले से "${dupPen.name}" (${getClassLabel(dupPen.classNum)}) के लिए पंजीकृत है।`
+        );
+        return;
+      }
+    }
+
+    const dupKey = makeDuplicateKey(cleanName, cleanFather, cleanDob, classNum);
+    const nfcKey = makeDuplicateKey(cleanName, cleanFather, '', classNum);
     const duplicate = students.find(
       (s) =>
         s.id !== editingStudent?.id &&
-        makeDuplicateKey(s.name, s.fatherName, s.dob) === dupKey
+        (makeDuplicateKey(s.name, s.fatherName, s.dob, s.classNum) === dupKey ||
+          makeDuplicateKey(s.name, s.fatherName, '', s.classNum) === nfcKey)
     );
     if (duplicate) {
       setFormError(
-        `यह विद्यार्थी (${duplicate.name}, पिता: ${duplicate.fatherName}, जन्म तिथि: ${duplicate.dob}) पहले से पंजीकृत है।`
+        `यह विद्यार्थी (${duplicate.name}, पिता: ${duplicate.fatherName}, ${getClassLabel(duplicate.classNum)}) पहले से पंजीकृत है।`
       );
       return;
     }
@@ -136,6 +168,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
         motherName: cleanMother,
         dob: cleanDob,
         gender,
+        pen: cleanPen || undefined,
         classNum,
         rollNo: cleanRoll,
       });
@@ -148,6 +181,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
         motherName: cleanMother,
         dob: cleanDob,
         gender,
+        pen: cleanPen || undefined,
         classNum,
         rollNo: cleanRoll,
         createdAt: new Date().toISOString(),
@@ -179,7 +213,8 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
         (s) =>
           s.name.toLowerCase().includes(q) ||
           s.fatherName.toLowerCase().includes(q) ||
-          s.rollNo.toLowerCase().includes(q)
+          s.rollNo.toLowerCase().includes(q) ||
+          (s.pen ?? '').toLowerCase().includes(q)
       );
     }
     return sortStudents(list, sortBy);
@@ -245,7 +280,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="नाम, पिता का नाम या रोल नंबर खोजें..."
+              placeholder="नाम, पिता का नाम, रोल नंबर या PEN खोजें..."
               className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
@@ -345,8 +380,14 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
                   </div>
                   <div>
                     <span className="text-slate-500 block">जन्म तिथि</span>
-                    <span className="font-mono font-bold text-slate-800">{stu.dob}</span>
+                    <span className="font-mono font-bold text-slate-800">{stu.dob || '-'}</span>
                   </div>
+                  {stu.pen && (
+                    <div className="col-span-2">
+                      <span className="text-slate-500">Student PEN: </span>
+                      <span className="font-mono font-bold text-sky-700">{stu.pen}</span>
+                    </div>
+                  )}
                   {stu.motherName && (
                     <div className="col-span-2">
                       <span className="text-slate-500">माता का नाम: </span>
@@ -371,6 +412,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
                     <th className="px-4 py-3 font-bold">लिंग</th>
                     <th className="px-4 py-3 font-bold">पिता का नाम</th>
                     <th className="px-4 py-3 font-bold">माता का नाम</th>
+                    <th className="px-4 py-3 font-bold">PEN नंबर</th>
                     <th className="px-4 py-3 font-bold">जन्म तिथि</th>
                     <th className="px-4 py-3 font-bold text-right">कार्य</th>
                   </tr>
@@ -401,7 +443,12 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
                       </td>
                       <td className="px-4 py-3 text-slate-700">{stu.fatherName}</td>
                       <td className="px-4 py-3 text-slate-600">{stu.motherName || '-'}</td>
-                      <td className="px-4 py-3 font-mono text-xs text-slate-700">{stu.dob}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-sky-700 font-semibold">
+                        {stu.pen || '-'}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-700">
+                        {stu.dob || '-'}
+                      </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <button
@@ -529,28 +576,33 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
 
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">
-                    जन्म तिथि <span className="text-rose-500">*</span>
+                    जन्म तिथि (वैकल्पिक)
                   </label>
                   <input
                     type="text"
                     value={dob}
                     onChange={(e) => setDob(e.target.value)}
-                    placeholder="DD/MM/YYYY"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    required
+                    placeholder="DD/MM/YYYY (या खाली रखें)"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-mono focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div>
                   <label className="block text-sm font-bold text-slate-700 mb-1">
                     कक्षा <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={classNum}
-                    onChange={(e) => setClassNum(Number(e.target.value) as ClassNum)}
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    onChange={(e) => {
+                      const nextCls = Number(e.target.value) as ClassNum;
+                      setClassNum(nextCls);
+                      if (!editingStudent) {
+                        setRollNo(getNextAutoRollForClass(nextCls));
+                      }
+                    }}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                   >
                     {CLASS_LIST.map((cls) => (
                       <option key={cls} value={cls}>
@@ -569,7 +621,21 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
                     value={rollNo}
                     onChange={(e) => setRollNo(e.target.value)}
                     placeholder="जैसे: 101"
-                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-mono font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-bold text-slate-700 mb-1">
+                    Student PEN (वैकल्पिक)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={pen}
+                    onChange={(e) => setPen(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="11 अंकों का PEN"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
               </div>
@@ -598,6 +664,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
       {showBulkModal && (
         <BulkUploadModal
           existingStudents={students}
+          currentSchoolUdise={school.udiseCode}
           onImport={(newList) => {
             onBulkAddStudents(newList);
             showToast(`${newList.length} विद्यार्थी सफलतापूर्वक आयात किए गए!`);

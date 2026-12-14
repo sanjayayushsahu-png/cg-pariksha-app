@@ -26,8 +26,9 @@ export interface Student {
   name: string;           // विद्यार्थी का नाम
   fatherName: string;     // पिता का नाम
   motherName: string;     // माता का नाम (वैकल्पिक)
-  dob: string;            // जन्म तिथि (DD/MM/YYYY)
+  dob: string;            // जन्म तिथि (DD/MM/YYYY — वैकल्पिक)
   gender?: Gender;        // लिंग (बालक / बालिका)
+  pen?: string;           // स्थायी शिक्षा संख्या (Student PEN — वैकल्पिक, डुप्लीकेट रोकथाम हेतु)
   classNum: ClassNum;     // कक्षा (1 से 8)
   rollNo: string;         // रोल नंबर / सरल क्रमांक
   createdAt: string;

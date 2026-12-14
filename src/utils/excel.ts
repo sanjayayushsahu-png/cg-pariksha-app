@@ -14,10 +14,10 @@ import {
   getClassLabel,
   getExamLabel,
   getMaxMarksRule,
-  getSubjectsForClass,
   isValidDOB,
   makeDuplicateKey,
   normalizeDOBInput,
+  normalizePEN,
   parseClassNum,
   sortStudents,
 } from './academic';
@@ -29,12 +29,20 @@ export interface ParsedImportRow {
   motherName: string;
   dob: string;
   gender: Gender;
+  pen: string;
   classNum: ClassNum | null;
   rawClass: string;
   rollNo: string;
+  autoAssignedRoll: boolean;
   errors: string[];
   isDuplicate: boolean;
   isValid: boolean;
+}
+
+export interface ParsedImportResult {
+  rows: ParsedImportRow[];
+  detectedUdise: string | null;
+  isUdiseFormat: boolean;
 }
 
 function parseGenderInput(raw: unknown): Gender {
@@ -60,27 +68,30 @@ export function downloadSampleStudentTemplate(): void {
       'पिता का नाम': 'रमेश कुमार साहू',
       'माता का नाम': 'सुनीता साहू',
       'लिंग (बालक/बालिका)': 'बालक',
-      'जन्म तिथि (DD/MM/YYYY)': '14/08/2018',
-      'कक्षा': 2,
-      'रोल नंबर': '101',
+      'जन्म तिथि (DD/MM/YYYY - वैकल्पिक)': '',
+      'Student PEN': '23641817947',
+      'कक्षा': 1,
+      'रोल नंबर (रिक्त छोड़ें तो स्वतः 101 से)': '',
     },
     {
       'विद्यार्थी का नाम': 'प्रियांशी चंद्राकर',
       'पिता का नाम': 'राजेंद्र चंद्राकर',
       'माता का नाम': 'रेखा चंद्राकर',
       'लिंग (बालक/बालिका)': 'बालिका',
-      'जन्म तिथि (DD/MM/YYYY)': '19/07/2015',
+      'जन्म तिथि (DD/MM/YYYY - वैकल्पिक)': '19/07/2015',
+      'Student PEN': '22649943602',
       'कक्षा': 5,
-      'रोल नंबर': '501',
+      'रोल नंबर (रिक्त छोड़ें तो स्वतः 101 से)': '',
     },
     {
       'विद्यार्थी का नाम': 'हिमांशु पटेल',
       'पिता का नाम': 'मनोज पटेल',
       'माता का नाम': 'कविता पटेल',
       'लिंग (बालक/बालिका)': 'बालक',
-      'जन्म तिथि (DD/MM/YYYY)': '12/01/2013',
+      'जन्म तिथि (DD/MM/YYYY - वैकल्पिक)': '12/01/2013',
+      'Student PEN': '21882654499',
       'कक्षा': 8,
-      'रोल नंबर': '801',
+      'रोल नंबर (रिक्त छोड़ें तो स्वतः 101 से)': '801',
     },
   ];
 
@@ -90,32 +101,290 @@ export function downloadSampleStudentTemplate(): void {
     { wch: 24 },
     { wch: 22 },
     { wch: 18 },
-    { wch: 22 },
+    { wch: 26 },
+    { wch: 16 },
     { wch: 10 },
-    { wch: 14 },
+    { wch: 26 },
   ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'विद्यार्थी_सूची');
   XLSX.writeFile(wb, 'विद्यार्थी_अपलोड_नमूना_टेम्पलेट.xlsx');
 }
 
-function findColumnValue(row: Record<string, unknown>, candidates: string[]): unknown {
-  const keys = Object.keys(row);
-  for (const key of keys) {
-    const normKey = key.trim().toLowerCase().replace(/[_\-().]/g, ' ').replace(/\s+/g, ' ');
-    for (const cand of candidates) {
-      if (normKey === cand || normKey.includes(cand)) {
-        return row[key];
-      }
+function normalizeHeader(h: unknown): string {
+  return String(h ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[_\-().]/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+function findColumnIndex(
+  normHeaders: string[],
+  exactCandidates: string[],
+  partialCandidates: string[],
+  excludeSubstrings: string[] = []
+): number {
+  // Pass 1: Exact match priority (prevents "Name" colliding with "Name As per AADHAAR")
+  for (let i = 0; i < normHeaders.length; i++) {
+    const h = normHeaders[i];
+    if (!h) continue;
+    if (excludeSubstrings.some((ex) => h.includes(ex))) continue;
+    if (exactCandidates.includes(h)) return i;
+  }
+  // Pass 2: Safe substring match
+  for (let i = 0; i < normHeaders.length; i++) {
+    const h = normHeaders[i];
+    if (!h) continue;
+    if (excludeSubstrings.some((ex) => h.includes(ex))) continue;
+    if (partialCandidates.some((cand) => h.includes(cand))) return i;
+  }
+  return -1;
+}
+
+export function parseStudentSheetMatrix(
+  matrix: unknown[][],
+  existingStudents: Student[]
+): ParsedImportResult {
+  if (!matrix || matrix.length === 0) {
+    throw new Error('फ़ाइल खाली है या कोई विद्यार्थी डेटा नहीं मिला।');
+  }
+
+  // 1. Scan top 3 rows for UDISE+ title metadata (e.g. "List of All Students - 22231200701 (2026-27)")
+  let detectedUdise: string | null = null;
+  for (let r = 0; r < Math.min(3, matrix.length); r++) {
+    const joined = (matrix[r] ?? []).map((v) => String(v ?? '')).join(' ');
+    const udiseMatch = /\b(\d{11})\b/.exec(joined);
+    if (udiseMatch) {
+      detectedUdise = udiseMatch[1];
+      break;
     }
   }
-  return '';
+
+  // 2. Auto-detect actual header row within first 12 rows (handles Row 3 headers in UDISE+ files!)
+  let headerRowIdx = -1;
+  let normHeaders: string[] = [];
+
+  for (let r = 0; r < Math.min(12, matrix.length); r++) {
+    const candidate = (matrix[r] ?? []).map(normalizeHeader);
+    const hasNameCol =
+      findColumnIndex(
+        candidate,
+        ['name', 'student name', 'विद्यार्थी का नाम', 'छात्र का नाम', 'नाम'],
+        ['student name', 'विद्यार्थी का नाम', 'छात्र का नाम'],
+        ['father', 'mother', 'aadhaar', 'aadhar', 'पिता', 'माता']
+      ) !== -1;
+    const hasClassOrFatherCol =
+      findColumnIndex(
+        candidate,
+        ['class', 'कक्षा', 'std', 'grade'],
+        ['class', 'कक्षा']
+      ) !== -1 ||
+      findColumnIndex(
+        candidate,
+        ['father name', "father's name", 'पिता का नाम', 'पिता'],
+        ['father', 'पिता']
+      ) !== -1;
+
+    if (hasNameCol && hasClassOrFatherCol) {
+      headerRowIdx = r;
+      normHeaders = candidate;
+      break;
+    }
+  }
+
+  if (headerRowIdx === -1) {
+    throw new Error(
+      'फ़ाइल में मान्य कॉलम शीर्षक (Class / कक्षा, Name / विद्यार्थी का नाम, Father Name / पिता का नाम) नहीं मिले।'
+    );
+  }
+
+  // 3. Map column indexes with exact-match priority
+  const colName = findColumnIndex(
+    normHeaders,
+    ['name', 'student name', 'विद्यार्थी का नाम', 'छात्र का नाम', 'नाम'],
+    ['student name', 'विद्यार्थी का नाम', 'छात्र का नाम'],
+    ['father', 'mother', 'aadhaar', 'aadhar', 'पिता', 'माता']
+  );
+  const colFather = findColumnIndex(
+    normHeaders,
+    ['father name', "father's name", 'पिता का नाम', 'पिता'],
+    ['father', 'पिता']
+  );
+  const colMother = findColumnIndex(
+    normHeaders,
+    ['mother name', "mother's name", 'माता का नाम', 'माता'],
+    ['mother', 'माता']
+  );
+  const colClass = findColumnIndex(
+    normHeaders,
+    ['class', 'कक्षा', 'std', 'grade'],
+    ['class', 'कक्षा']
+  );
+  const colGender = findColumnIndex(
+    normHeaders,
+    ['gender', 'sex', 'लिंग'],
+    ['gender', 'लिंग', 'बालक']
+  );
+  const colDob = findColumnIndex(
+    normHeaders,
+    ['dob', 'date of birth', 'जन्म तिथि', 'जन्मतिथि'],
+    ['dob', 'date of birth', 'birth date', 'जन्म तिथि', 'जन्मतिथि']
+  );
+  const colPen = findColumnIndex(
+    normHeaders,
+    ['student pen', 'pen', 'pen no', 'pen number', 'पेन', 'पेन नंबर'],
+    ['student pen', 'pen no', 'pen number', 'पेन']
+  );
+  const colRoll = findColumnIndex(
+    normHeaders,
+    ['roll no', 'roll number', 'roll', 'sr no', 'रोल नंबर', 'सरल क्रमांक', 'रोल', 'क्रमांक'],
+    ['roll', 'sr no', 'रोल', 'सरल क्रमांक']
+  );
+
+  const isUdiseFormat = colPen !== -1 || Boolean(detectedUdise);
+
+  // 4. Build duplicate lookup sets from existing students
+  const existingPenSet = new Set<string>();
+  const existingKeySet = new Set<string>();
+  const existingNameFatherClassSet = new Set<string>();
+
+  // Track highest numeric roll per class so auto-assigned rolls start cleanly at 101, 201...
+  // without colliding with existing students in that class!
+  const nextRollCounter: Record<number, number> = {
+    1: 100,
+    2: 200,
+    3: 300,
+    4: 400,
+    5: 500,
+    6: 600,
+    7: 700,
+    8: 800,
+  };
+
+  for (const s of existingStudents) {
+    const p = normalizePEN(s.pen);
+    if (p) existingPenSet.add(p);
+    existingKeySet.add(makeDuplicateKey(s.name, s.fatherName, s.dob, s.classNum));
+    existingNameFatherClassSet.add(makeDuplicateKey(s.name, s.fatherName, '', s.classNum));
+
+    const rNum = parseInt(s.rollNo, 10);
+    if (!Number.isNaN(rNum) && rNum > (nextRollCounter[s.classNum] ?? s.classNum * 100)) {
+      nextRollCounter[s.classNum] = rNum;
+    }
+  }
+
+  const seenPenInFile = new Set<string>();
+  const seenKeyInFile = new Set<string>();
+
+  const rows: ParsedImportRow[] = [];
+
+  for (let r = headerRowIdx + 1; r < matrix.length; r++) {
+    const rawRow = matrix[r] ?? [];
+    // Skip completely empty trailing rows
+    const hasAnyCell = rawRow.some((cell) => String(cell ?? '').trim() !== '');
+    if (!hasAnyCell) continue;
+
+    const getCell = (idx: number) => (idx >= 0 && idx < rawRow.length ? rawRow[idx] : '');
+
+    const name = String(getCell(colName) ?? '').trim();
+    const fatherName = String(getCell(colFather) ?? '').trim();
+    const motherName = String(getCell(colMother) ?? '').trim();
+    const rawDob = getCell(colDob);
+    const dob = normalizeDOBInput(rawDob);
+    const gender = parseGenderInput(getCell(colGender));
+    const pen = normalizePEN(getCell(colPen));
+    const rawClass = String(getCell(colClass) ?? '').trim();
+    const classNum = parseClassNum(rawClass);
+    const rawRoll = String(getCell(colRoll) ?? '').trim();
+
+    const errors: string[] = [];
+    if (!name) errors.push('विद्यार्थी का नाम आवश्यक है');
+    if (!fatherName) errors.push('पिता का नाम आवश्यक है');
+
+    // DOB is OPTIONAL (leave blank if missing; validate only when provided!)
+    if (dob && !isValidDOB(dob)) {
+      errors.push('अमान्य जन्म तिथि (DD/MM/YYYY होना चाहिए या खाली रखें)');
+    }
+
+    if (classNum === null) {
+      errors.push('अमान्य कक्षा (1 से 8 या I से VIII होना चाहिए)');
+    }
+
+    // Duplicate detection: PEN first (guaranteed unique!), then Name + Father + Class/DOB
+    let isDuplicate = false;
+    if (pen) {
+      if (existingPenSet.has(pen)) {
+        isDuplicate = true;
+        errors.push(`डुप्लीकेट (PEN: ${pen}): यह विद्यार्थी पहले से पंजीकृत है`);
+      } else if (seenPenInFile.has(pen)) {
+        isDuplicate = true;
+        errors.push(`डुप्लीकेट (PEN: ${pen}): फ़ाइल में दोबारा प्रविष्टि`);
+      }
+    }
+
+    if (!isDuplicate && name && fatherName && classNum !== null) {
+      const dobKey = makeDuplicateKey(name, fatherName, dob, classNum);
+      const nfcKey = makeDuplicateKey(name, fatherName, '', classNum);
+      if (existingKeySet.has(dobKey) || existingNameFatherClassSet.has(nfcKey)) {
+        isDuplicate = true;
+        errors.push('डुप्लीकेट: यह विद्यार्थी पहले से पंजीकृत है');
+      } else if (seenKeyInFile.has(nfcKey)) {
+        isDuplicate = true;
+        errors.push('डुप्लीकेट: फ़ाइल में दोबारा प्रविष्टि');
+      }
+    }
+
+    const isValid = errors.length === 0;
+    let finalRollNo = rawRoll;
+    let autoAssignedRoll = false;
+
+    if (isValid && classNum !== null) {
+      if (pen) seenPenInFile.add(pen);
+      seenKeyInFile.add(makeDuplicateKey(name, fatherName, '', classNum));
+
+      // Auto-assign Class-wise Roll Number (101, 201, 301...801) when blank in file
+      if (!finalRollNo) {
+        nextRollCounter[classNum] = (nextRollCounter[classNum] ?? classNum * 100) + 1;
+        finalRollNo = String(nextRollCounter[classNum]);
+        autoAssignedRoll = true;
+      } else {
+        const parsedRoll = parseInt(finalRollNo, 10);
+        if (!Number.isNaN(parsedRoll) && parsedRoll > (nextRollCounter[classNum] ?? classNum * 100)) {
+          nextRollCounter[classNum] = parsedRoll;
+        }
+      }
+    }
+
+    rows.push({
+      rowNumber: r + 1,
+      name,
+      fatherName,
+      motherName,
+      dob,
+      gender,
+      pen,
+      classNum,
+      rawClass,
+      rollNo: finalRollNo,
+      autoAssignedRoll,
+      errors,
+      isDuplicate,
+      isValid,
+    });
+  }
+
+  if (rows.length === 0) {
+    throw new Error('फ़ाइल में कोई विद्यार्थी पंक्ति नहीं मिली।');
+  }
+
+  return { rows, detectedUdise, isUdiseFormat };
 }
 
 export async function parseStudentImportFile(
   file: File,
   existingStudents: Student[]
-): Promise<ParsedImportRow[]> {
+): Promise<ParsedImportResult> {
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array', raw: true });
   const firstSheetName = wb.SheetNames[0];
@@ -123,117 +392,13 @@ export async function parseStudentImportFile(
     throw new Error('फ़ाइल में कोई शीट नहीं मिली।');
   }
   const sheet = wb.Sheets[firstSheetName];
-  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
     defval: '',
+    raw: true,
   });
 
-  if (rawRows.length === 0) {
-    throw new Error('फ़ाइल खाली है या कोई विद्यार्थी डेटा नहीं मिला।');
-  }
-
-  const existingKeys = new Set(
-    existingStudents.map((s) => makeDuplicateKey(s.name, s.fatherName, s.dob))
-  );
-  const seenInFile = new Set<string>();
-
-  return rawRows.map((row, index) => {
-    const rawName = findColumnValue(row, [
-      'विद्यार्थी का नाम',
-      'छात्र का नाम',
-      'नाम',
-      'student name',
-      'name',
-    ]);
-    const rawFather = findColumnValue(row, [
-      'पिता का नाम',
-      'पिता',
-      'father name',
-      "father's name",
-      'father',
-    ]);
-    const rawMother = findColumnValue(row, [
-      'माता का नाम',
-      'माता',
-      'mother name',
-      "mother's name",
-      'mother',
-    ]);
-    const rawDob = findColumnValue(row, [
-      'जन्म तिथि',
-      'जन्मतिथि',
-      'date of birth',
-      'dob',
-      'birth date',
-    ]);
-    const rawGender = findColumnValue(row, [
-      'लिंग',
-      'gender',
-      'sex',
-      'बालक',
-      'बालिका',
-    ]);
-    const rawClassVal = findColumnValue(row, ['कक्षा', 'class', 'std', 'grade']);
-    const rawRoll = findColumnValue(row, [
-      'रोल नंबर',
-      'सरल क्रमांक',
-      'रोल',
-      'क्रमांक',
-      'roll no',
-      'roll number',
-      'sr no',
-      'roll',
-    ]);
-
-    const name = String(rawName ?? '').trim();
-    const fatherName = String(rawFather ?? '').trim();
-    const motherName = String(rawMother ?? '').trim();
-    const dob = normalizeDOBInput(rawDob);
-    const gender = parseGenderInput(rawGender);
-    const rawClass = String(rawClassVal ?? '').trim();
-    const classNum = parseClassNum(rawClassVal);
-    const rollNo = String(rawRoll ?? '').trim();
-
-    const errors: string[] = [];
-    if (!name) errors.push('विद्यार्थी का नाम आवश्यक है');
-    if (!fatherName) errors.push('पिता का नाम आवश्यक है');
-    if (!dob) {
-      errors.push('जन्म तिथि आवश्यक है');
-    } else if (!isValidDOB(dob)) {
-      errors.push('अमान्य जन्म तिथि (DD/MM/YYYY होना चाहिए)');
-    }
-    if (classNum === null) {
-      errors.push('अमान्य कक्षा (1 से 8 के बीच होना चाहिए)');
-    }
-
-    let isDuplicate = false;
-    if (name && fatherName && dob && isValidDOB(dob)) {
-      const key = makeDuplicateKey(name, fatherName, dob);
-      if (existingKeys.has(key)) {
-        isDuplicate = true;
-        errors.push('डुप्लीकेट: यह विद्यार्थी पहले से पंजीकृत है');
-      } else if (seenInFile.has(key)) {
-        isDuplicate = true;
-        errors.push('डुप्लीकेट: फ़ाइल में दोबारा प्रविष्टि');
-      } else {
-        seenInFile.add(key);
-      }
-    }
-
-    return {
-      rowNumber: index + 2, // Row 1 is header
-      name,
-      fatherName,
-      motherName,
-      dob,
-      gender,
-      classNum,
-      rawClass,
-      rollNo,
-      errors,
-      isDuplicate,
-      isValid: errors.length === 0,
-    };
-  });
+  return parseStudentSheetMatrix(matrix, existingStudents);
 }
 
 export function exportClassResultToSpreadsheet(
@@ -256,10 +421,11 @@ export function exportClassResultToSpreadsheet(
       const record: Record<string, string | number> = {
         'क्र.': idx + 1,
         'रोल नंबर': stu.rollNo || '-',
+        'Student PEN': stu.pen || '-',
         'विद्यार्थी का नाम': stu.name,
         'लिंग': stu.gender === 'girl' ? 'बालिका' : 'बालक',
         'पिता का नाम': stu.fatherName,
-        'जन्म तिथि': stu.dob,
+        'जन्म तिथि': stu.dob || '-',
       };
 
       cRes.subjectConsolidated.forEach((sc) => {
@@ -298,10 +464,11 @@ export function exportClassResultToSpreadsheet(
     const record: Record<string, string | number> = {
       'क्र.': idx + 1,
       'रोल नंबर': stu.rollNo || '-',
+      'Student PEN': stu.pen || '-',
       'विद्यार्थी का नाम': stu.name,
       'लिंग': stu.gender === 'girl' ? 'बालिका' : 'बालक',
       'पिता का नाम': stu.fatherName,
-      'जन्म तिथि': stu.dob,
+      'जन्म तिथि': stu.dob || '-',
     };
 
     res.subjects.forEach((sub) => {
@@ -337,20 +504,23 @@ export function exportAllStudentsToExcel(
     'क्र.': idx + 1,
     'कक्षा': getClassLabel(s.classNum),
     'रोल नंबर': s.rollNo || '-',
+    'Student PEN': s.pen || '-',
     'विद्यार्थी का नाम': s.name,
     'पिता का नाम': s.fatherName,
     'माता का नाम': s.motherName || '-',
     'लिंग': s.gender === 'girl' ? 'बालिका' : 'बालक',
-    'जन्म तिथि': s.dob,
+    'जन्म तिथि': s.dob || '-',
   }));
   const ws = XLSX.utils.json_to_sheet(rows);
   ws['!cols'] = [
     { wch: 6 },
     { wch: 10 },
     { wch: 12 },
+    { wch: 16 },
     { wch: 24 },
     { wch: 24 },
     { wch: 20 },
+    { wch: 10 },
     { wch: 14 },
   ];
   const wb = XLSX.utils.book_new();

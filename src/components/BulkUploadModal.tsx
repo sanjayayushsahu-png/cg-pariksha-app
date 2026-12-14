@@ -13,21 +13,26 @@ import {
   CheckCircle2,
   AlertTriangle,
   FileSpreadsheet,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface BulkUploadModalProps {
   existingStudents: Student[];
+  currentSchoolUdise?: string;
   onImport: (newStudents: Student[]) => void;
   onClose: () => void;
 }
 
 export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
   existingStudents,
+  currentSchoolUdise,
   onImport,
   onClose,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<ParsedImportRow[] | null>(null);
+  const [detectedUdise, setDetectedUdise] = useState<string | null>(null);
+  const [isUdiseFormat, setIsUdiseFormat] = useState(false);
   const [fileName, setFileName] = useState('');
   const [parseError, setParseError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -38,9 +43,13 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
     setParseError('');
     setIsLoading(true);
     setFileName(file.name);
+    setDetectedUdise(null);
+    setIsUdiseFormat(false);
     try {
-      const parsed = await parseStudentImportFile(file, existingStudents);
-      setRows(parsed);
+      const result = await parseStudentImportFile(file, existingStudents);
+      setRows(result.rows);
+      setDetectedUdise(result.detectedUdise);
+      setIsUdiseFormat(result.isUdiseFormat);
     } catch (err) {
       setParseError(
         err instanceof Error ? err.message : 'फ़ाइल पढ़ने में त्रुटि हुई।'
@@ -54,8 +63,20 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
   const validRows = rows ? rows.filter((r) => r.isValid) : [];
   const invalidRows = rows ? rows.filter((r) => !r.isValid) : [];
 
+  const cleanCurrentUdise = (currentSchoolUdise ?? '').trim();
+  const udiseMismatch = Boolean(
+    detectedUdise && cleanCurrentUdise && detectedUdise !== cleanCurrentUdise
+  );
+
   const handleConfirmImport = () => {
     if (validRows.length === 0) return;
+    if (udiseMismatch) {
+      const proceed = window.confirm(
+        `सावधान! इस UDISE+ फ़ाइल का UDISE कोड (${detectedUdise}) वर्तमान शाला के UDISE कोड (${cleanCurrentUdise}) से अलग है। क्या आप वाकई इसे इसी शाला में आयात करना चाहते हैं?`
+      );
+      if (!proceed) return;
+    }
+
     const now = new Date().toISOString();
     const newStudents: Student[] = validRows.map((r) => ({
       id: generateId(),
@@ -64,6 +85,7 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
       motherName: r.motherName,
       dob: r.dob,
       gender: r.gender,
+      pen: r.pen || undefined,
       classNum: r.classNum!,
       rollNo: r.rollNo,
       createdAt: now,
@@ -74,21 +96,23 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-      <div className="bg-white w-full max-w-5xl max-h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div className="bg-white w-full max-w-6xl max-h-[92vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 bg-sky-700 text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <FileSpreadsheet className="w-6 h-6 text-amber-300" />
+            <FileSpreadsheet className="w-6 h-6 text-amber-300 shrink-0" />
             <div>
-              <h3 className="font-bold text-lg">विद्यार्थी बल्क अपलोड (Excel / CSV)</h3>
-              <p className="text-xs text-indigo-200">
-                अनिवार्य कॉलम: विद्यार्थी का नाम, पिता का नाम, जन्म तिथि (DD/MM/YYYY), कक्षा (1-8)
+              <h3 className="font-bold text-base sm:text-lg">
+                विद्यार्थी बल्क अपलोड — UDISE+ एवं सामान्य Excel/CSV समर्थित
+              </h3>
+              <p className="text-xs text-sky-100">
+                UDISE+ (SDMS) की सीधी Excel फ़ाइल अपलोड करें — कक्षा I–VIII, Student PEN डुप्लीकेट सुरक्षा व ऑटो रोल नंबर (101, 201...) स्वतः लागू होगा!
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl hover:bg-white/15 transition cursor-pointer"
+            className="p-2 rounded-xl hover:bg-white/15 transition cursor-pointer shrink-0"
             aria-label="बंद करें"
           >
             <X className="w-5 h-5" />
@@ -102,29 +126,29 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col justify-between gap-3">
               <div>
                 <h4 className="font-bold text-amber-950 text-sm">
-                  चरण 1: नमूना टेम्पलेट डाउनलोड करें
+                  विकल्प 1: UDISE+ (SDMS) Excel सीधे अपलोड करें या टेम्पलेट लें
                 </h4>
                 <p className="text-xs text-amber-800 mt-1">
-                  सही कॉलम शीर्षकों के साथ तैयार Excel फ़ाइल डाउनलोड करें और उसमें विद्यार्थियों का विवरण भरें।
+                  UDISE+ की <strong>Students List (.xlsx)</strong> को बिना कोई बदलाव किए सीधे अपलोड कर सकते हैं। जन्म तिथि वैकल्पिक है और रोल नंबर कक्षा-वार (101, 201...) स्वतः बनेंगे।
                 </p>
               </div>
               <button
                 type="button"
                 onClick={downloadSampleStudentTemplate}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm transition cursor-pointer"
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm transition cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 नमूना टेम्पलेट डाउनलोड करें (.xlsx)
               </button>
             </div>
 
-            <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-col justify-between gap-3">
+            <div className="p-4 rounded-xl bg-sky-50 border border-sky-200 flex flex-col justify-between gap-3">
               <div>
-                <h4 className="font-bold text-indigo-950 text-sm">
-                  चरण 2: Excel (.xlsx) या CSV फ़ाइल चुनें
+                <h4 className="font-bold text-sky-950 text-sm">
+                  विकल्प 2: अपनी Excel (.xlsx) या CSV फ़ाइल चुनें
                 </h4>
-                <p className="text-xs text-indigo-800 mt-1">
-                  अपलोड करने से पहले सभी त्रुटियाँ, अमान्य दिनांक व डुप्लीकेट प्रविष्टियाँ प्रीव्यू में दिखाई देंगी।
+                <p className="text-xs text-sky-900 mt-1">
+                  आयात से पहले पूरा प्रीव्यू, ऑटो रोल नंबर, `Student PEN` एवं डुप्लीकेट जाँच स्क्रीन पर दिखाई देगी।
                 </p>
               </div>
               <div>
@@ -141,14 +165,14 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
                   className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm transition cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
-                  {fileName ? `चयनित: ${fileName}` : 'Excel / CSV फ़ाइल अपलोड करें'}
+                  {fileName ? `चयनित: ${fileName}` : 'UDISE+ / Excel / CSV फ़ाइल अपलोड करें'}
                 </button>
               </div>
             </div>
           </div>
 
           {isLoading && (
-            <div className="text-center py-8 text-indigo-700 font-semibold">
+            <div className="text-center py-8 text-sky-700 font-semibold">
               फ़ाइल की जाँच की जा रही है...
             </div>
           )}
@@ -157,6 +181,34 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
             <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-semibold flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 shrink-0" />
               {parseError}
+            </div>
+          )}
+
+          {/* UDISE+ Detection & Cross-Check Banner */}
+          {rows && (isUdiseFormat || detectedUdise) && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2.5 ${
+                udiseMismatch
+                  ? 'bg-rose-50 border-rose-300 text-rose-800'
+                  : 'bg-emerald-50 border-emerald-300 text-emerald-800'
+              }`}
+            >
+              {udiseMismatch ? (
+                <>
+                  <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
+                  <span>
+                    सावधान! इस फ़ाइल का UDISE कोड (<strong>{detectedUdise}</strong>) आपकी खुली हुई शाला के UDISE कोड (<strong>{cleanCurrentUdise}</strong>) से अलग है! कृपया सही शाला चुनकर ही अपलोड करें।
+                  </span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <span>
+                    UDISE+ फ़ाइल स्वतः पहचानी गई
+                    {detectedUdise ? ` (UDISE: ${detectedUdise})` : ''} — रोमन कक्षा, Student PEN एवं ऑटो रोल नंबर (101, 201...) लागू कर दिए गए हैं।
+                  </span>
+                </>
+              )}
             </div>
           )}
 
@@ -180,18 +232,19 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
               </div>
 
               <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-[42vh]">
-                <table className="w-full text-sm text-left border-collapse">
+                <table className="w-full text-xs sm:text-sm text-left border-collapse">
                   <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10">
                     <tr>
-                      <th className="px-3 py-2.5 font-bold border-b">पंक्ति</th>
-                      <th className="px-3 py-2.5 font-bold border-b">स्थिति</th>
-                      <th className="px-3 py-2.5 font-bold border-b">विद्यार्थी का नाम</th>
-                      <th className="px-3 py-2.5 font-bold border-b">पिता का नाम</th>
-                      <th className="px-3 py-2.5 font-bold border-b">माता का नाम</th>
-                      <th className="px-3 py-2.5 font-bold border-b">जन्म तिथि</th>
-                      <th className="px-3 py-2.5 font-bold border-b">कक्षा</th>
-                      <th className="px-3 py-2.5 font-bold border-b">रोल नं.</th>
-                      <th className="px-3 py-2.5 font-bold border-b">विवरण / त्रुटि</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">पंक्ति</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">स्थिति</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">कक्षा</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">रोल नं.</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">विद्यार्थी का नाम</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">लिंग</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">पिता का नाम</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">Student PEN</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">जन्म तिथि</th>
+                      <th className="px-2.5 py-2.5 font-bold border-b">विवरण / त्रुटि</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
@@ -202,10 +255,10 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
                           row.isValid ? 'bg-white hover:bg-emerald-50/40' : 'bg-rose-50/80'
                         }
                       >
-                        <td className="px-3 py-2 font-mono text-xs text-slate-500">
+                        <td className="px-2.5 py-2 font-mono text-xs text-slate-500">
                           #{row.rowNumber}
                         </td>
-                        <td className="px-3 py-2">
+                        <td className="px-2.5 py-2">
                           {row.isValid ? (
                             <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
                               <CheckCircle2 className="w-3.5 h-3.5" /> मान्य
@@ -217,22 +270,32 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 font-semibold text-slate-900">
-                          {row.name || <span className="text-rose-500 italic">रिक्त</span>}
-                        </td>
-                        <td className="px-3 py-2 text-slate-800">
-                          {row.fatherName || <span className="text-rose-500 italic">रिक्त</span>}
-                        </td>
-                        <td className="px-3 py-2 text-slate-600">{row.motherName || '-'}</td>
-                        <td className="px-3 py-2 font-mono text-xs">
-                          {row.dob || <span className="text-rose-500 italic">रिक्त</span>}
-                        </td>
-                        <td className="px-3 py-2 font-semibold">
+                        <td className="px-2.5 py-2 font-semibold whitespace-nowrap">
                           {row.classNum ? `कक्षा ${row.classNum}` : row.rawClass || '-'}
                         </td>
-                        <td className="px-3 py-2">{row.rollNo || '-'}</td>
-                        <td className="px-3 py-2 text-xs text-rose-700 font-medium">
-                          {row.errors.length > 0 ? row.errors.join(' • ') : 'आयात हेतु सही'}
+                        <td className="px-2.5 py-2 font-mono font-bold text-sky-700 whitespace-nowrap">
+                          {row.rollNo || '-'}
+                          {row.autoAssignedRoll && (
+                            <span className="ml-1 text-[10px] text-slate-400 font-normal">(ऑटो)</span>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 font-semibold text-slate-900">
+                          {row.name || <span className="text-rose-500 italic">रिक्त</span>}
+                        </td>
+                        <td className="px-2.5 py-2 text-xs font-bold">
+                          {row.gender === 'girl' ? 'बालिका' : 'बालक'}
+                        </td>
+                        <td className="px-2.5 py-2 text-slate-800">
+                          {row.fatherName || <span className="text-rose-500 italic">रिक्त</span>}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono text-xs text-slate-700">
+                          {row.pen || '-'}
+                        </td>
+                        <td className="px-2.5 py-2 font-mono text-xs text-slate-600">
+                          {row.dob || '-'}
+                        </td>
+                        <td className="px-2.5 py-2 text-xs text-rose-700 font-medium">
+                          {row.errors.length > 0 ? row.errors.join(' • ') : 'आयात हेतु तैयार'}
                         </td>
                       </tr>
                     ))}
@@ -248,7 +311,7 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold text-sm hover:bg-slate-100 transition cursor-pointer"
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 font-bold text-sm hover:bg-slate-100 transition cursor-pointer"
           >
             रद्द करें
           </button>
@@ -256,7 +319,7 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
             type="button"
             disabled={validRows.length === 0}
             onClick={handleConfirmImport}
-            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm flex items-center gap-2 transition cursor-pointer"
+            className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-sm flex items-center gap-2 transition cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4" />
             {validRows.length > 0

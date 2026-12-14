@@ -9,7 +9,7 @@ import {
   SyncMeta,
 } from '../types';
 import { SAJA_CLUSTERS } from '../data/sajaClusters';
-import { makeDuplicateKey } from './academic';
+import { makeDuplicateKey, normalizePEN } from './academic';
 
 const LS_KEY = 'cg_pariksha_app_state_v1';
 const LS_VAULT_PREFIX = 'cg_pariksha_school_vault_v1_';
@@ -283,11 +283,14 @@ export function mergeBackupStates(
   const mergedMarks: MarksStore = JSON.parse(JSON.stringify(current.marks || {}));
 
   const idLookup = new Map<string, Student>();
+  const penLookup = new Map<string, Student>();
   const keyLookup = new Map<string, Student>();
 
   for (const s of mergedStudents) {
     idLookup.set(s.id, s);
-    keyLookup.set(makeDuplicateKey(s.name, s.fatherName, s.dob), s);
+    const p = normalizePEN(s.pen);
+    if (p) penLookup.set(p, s);
+    keyLookup.set(makeDuplicateKey(s.name, s.fatherName, s.dob, s.classNum), s);
   }
 
   let newStudentsCount = 0;
@@ -302,8 +305,12 @@ export function mergeBackupStates(
 
     for (const incStu of inc.students) {
       classesSet.add(incStu.classNum);
-      const dupKey = makeDuplicateKey(incStu.name, incStu.fatherName, incStu.dob);
-      const existing = idLookup.get(incStu.id) ?? keyLookup.get(dupKey);
+      const incPen = normalizePEN(incStu.pen);
+      const dupKey = makeDuplicateKey(incStu.name, incStu.fatherName, incStu.dob, incStu.classNum);
+      const existing =
+        idLookup.get(incStu.id) ??
+        (incPen ? penLookup.get(incPen) : undefined) ??
+        keyLookup.get(dupKey);
 
       if (existing) {
         matchedStudentsCount++;
@@ -312,11 +319,17 @@ export function mergeBackupStates(
         if (!existing.motherName && incStu.motherName) existing.motherName = incStu.motherName;
         if (!existing.rollNo && incStu.rollNo) existing.rollNo = incStu.rollNo;
         if (!existing.gender && incStu.gender) existing.gender = incStu.gender;
+        if (!existing.dob && incStu.dob) existing.dob = incStu.dob;
+        if (!existing.pen && incPen) {
+          existing.pen = incPen;
+          penLookup.set(incPen, existing);
+        }
       } else {
         const freshId = idLookup.has(incStu.id) ? generateId() : incStu.id;
-        const added: Student = { ...incStu, id: freshId };
+        const added: Student = { ...incStu, id: freshId, pen: incPen || undefined };
         mergedStudents.push(added);
         idLookup.set(added.id, added);
+        if (incPen) penLookup.set(incPen, added);
         keyLookup.set(dupKey, added);
         idMap.set(incStu.id, added.id);
         newStudentsCount++;

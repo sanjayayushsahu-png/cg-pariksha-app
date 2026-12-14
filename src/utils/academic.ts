@@ -369,27 +369,68 @@ export function normalizeDOBInput(raw: unknown): string {
   return str;
 }
 
-/** Parse class input like "1", "कक्षा 5", "Class 8", "5th" into ClassNum | null */
+/** Parse class input like "1", "कक्षा 5", "Class 8", "5th", or Roman numerals "I".."VIII" into ClassNum | null */
 export function parseClassNum(raw: unknown): ClassNum | null {
   if (raw === null || raw === undefined) return null;
   const str = String(raw).trim();
+  if (!str) return null;
+
   // Convert Devanagari digits if present
   const devDigits: Record<string, string> = {
     '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
     '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
   };
   const ascii = str.replace(/[०-९]/g, (ch) => devDigits[ch] ?? ch);
-  const match = /\b([1-8])\b/.exec(ascii) ?? /([1-8])/.exec(ascii);
-  if (!match) return null;
-  const n = parseInt(match[1], 10);
-  if (n >= 1 && n <= 8) return n as ClassNum;
+
+  // 1. Check numeric digits (1 to 8)
+  const digitMatch = /\b([1-8])\b/.exec(ascii) ?? /([1-8])/.exec(ascii);
+  if (digitMatch) {
+    const n = parseInt(digitMatch[1], 10);
+    if (n >= 1 && n <= 8) return n as ClassNum;
+  }
+
+  // 2. Check Roman numerals (exact or prefixed with "Class "/"कक्षा ") — longest first!
+  const cleanedRoman = ascii
+    .toUpperCase()
+    .replace(/^(CLASS|STD|GRADE|कक्षा)\s*[-:.]?\s*/i, '')
+    .trim();
+  const romanMap: Record<string, ClassNum> = {
+    VIII: 8,
+    VII: 7,
+    VI: 6,
+    V: 5,
+    IV: 4,
+    III: 3,
+    II: 2,
+    I: 1,
+  };
+  if (romanMap[cleanedRoman]) {
+    return romanMap[cleanedRoman];
+  }
+
   return null;
 }
 
-/** Duplicate key based on Name + Father's Name + DOB */
-export function makeDuplicateKey(name: string, fatherName: string, dob: string): string {
+/** Duplicate key based on Name + Father's Name + DOB (or Class when DOB is empty) */
+export function makeDuplicateKey(
+  name: string,
+  fatherName: string,
+  dob: string,
+  classNum?: ClassNum
+): string {
   const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
-  return `${norm(name)}|${norm(fatherName)}|${norm(dob)}`;
+  const cleanDob = dob.trim();
+  if (cleanDob) {
+    return `dob|${norm(name)}|${norm(fatherName)}|${cleanDob}`;
+  }
+  return `cls|${norm(name)}|${norm(fatherName)}|${classNum ?? ''}`;
+}
+
+export function normalizePEN(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str || /^na$/i.test(str) || /^not\s+available$/i.test(str)) return '';
+  return str.replace(/\s+/g, '');
 }
 
 export function sortStudents(
