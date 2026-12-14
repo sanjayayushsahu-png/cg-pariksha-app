@@ -28,6 +28,7 @@ import {
   syncSchoolDataToCloud,
 } from './utils/cloudSync';
 import { OnboardingScreen } from './components/OnboardingScreen';
+import { PortalGateway } from './components/PortalGateway';
 import { Dashboard } from './components/Dashboard';
 import { StudentManager } from './components/StudentManager';
 import { MarksEntry } from './components/MarksEntry';
@@ -54,6 +55,7 @@ import {
   AlertTriangle,
   X,
   ArrowLeftRight,
+  Home,
 } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -61,8 +63,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const NAV_ITEMS: {
-  id: ActiveTab;
+const SCHOOL_NAV_ITEMS: {
+  id: Exclude<ActiveTab, 'admin'>;
   label: string;
   shortLabel: string;
   icon: React.FC<{ className?: string }>;
@@ -72,14 +74,15 @@ const NAV_ITEMS: {
   { id: 'marks', label: 'अंक प्रविष्टि', shortLabel: 'अंक', icon: ClipboardEdit },
   { id: 'goshwara', label: 'गोश्वारा / पत्रक', shortLabel: 'गोश्वारा', icon: FileSpreadsheet },
   { id: 'reportCard', label: 'प्रगति पत्रक', shortLabel: 'अंकसूची', icon: Award },
-  { id: 'admin', label: 'ब्लॉक/संकुल रिपोर्ट (Admin)', shortLabel: 'एडमिन', icon: ShieldCheck },
   { id: 'settings', label: 'सेटिंग्स एवं बैकअप', shortLabel: 'सेटिंग्स', icon: Settings },
 ];
 
+type PortalMode = 'home' | 'school' | 'admin';
+
 export default function App() {
   const [state, setState] = useState<PersistedState>(() => getInitialState());
+  const [portalMode, setPortalMode] = useState<PortalMode>('home');
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
-  const [adminOnlyMode, setAdminOnlyMode] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(
@@ -335,7 +338,7 @@ export default function App() {
     deletedIdsRef.current = [];
     lastPushedAtRef.current = null;
     setSyncNotice(null);
-    setAdminOnlyMode(false);
+    setPortalMode('school');
     setState({
       school: {
         ...DEFAULT_SCHOOL,
@@ -518,46 +521,98 @@ export default function App() {
     }));
   };
 
-  if (!state.school.setupCompleted) {
-    if (adminOnlyMode) {
-      return (
-        <div className="min-h-screen bg-[#F4F7FB] text-slate-900">
-          <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-xs">
-            <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 p-0.5 shrink-0">
-                  <BrandLogo className="w-full h-full" />
+  /* ================= PORTAL MODE 1: TWO-PART SPLIT GATEWAY (HOME) ================= */
+  if (portalMode === 'home') {
+    return (
+      <>
+        <PortalGateway
+          school={state.school}
+          studentCount={state.students.length}
+          isOnline={isOnline}
+          isStandalone={isStandalone}
+          onEnterSchool={() => {
+            setPortalMode('school');
+            setActiveTab('dashboard');
+          }}
+          onSwitchNewSchool={handleSwitchSchool}
+          onEnterAdmin={() => setPortalMode('admin')}
+          onInstallApp={handleInstallApp}
+        />
+        {showInstallGuide && (
+          <InstallGuideModal
+            canDirectInstall={Boolean(installPrompt)}
+            onDirectInstall={handleInstallApp}
+            onClose={() => setShowInstallGuide(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  /* ================= PORTAL MODE 2: STANDALONE BLOCK ADMIN / CAC PORTAL ================= */
+  if (portalMode === 'admin') {
+    return (
+      <div className="min-h-screen bg-[#F4F7FB] text-slate-900">
+        <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200 shadow-xs">
+          <div className="max-w-7xl mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 p-0.5 shrink-0">
+                <BrandLogo className="w-full h-full" />
+              </div>
+              <div className="leading-tight min-w-0">
+                <div className="font-extrabold text-sm sm:text-base text-slate-900 truncate flex items-center gap-2">
+                  <span>ब्लॉक एडमिन / संकुल (CAC) पोर्टल</span>
+                  <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-[#E84C2B]/10 text-[#D93D1E] text-[10px] font-extrabold">
+                    अधिकारी लॉग-इन
+                  </span>
                 </div>
-                <div className="leading-tight min-w-0">
-                  <div className="font-extrabold text-sm sm:text-base text-slate-900 truncate">
-                    स्मार्ट पाठशाला — ब्लॉक / संकुल पोर्टल
-                  </div>
-                  <div className="text-[11px] font-bold text-sky-600">
-                    विकासखंड साजा • जिला बेमेतरा
-                  </div>
+                <div className="text-[11px] font-bold text-slate-500">
+                  विकासखंड साजा • जिला बेमेतरा
                 </div>
               </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-extrabold ${
+                  isOnline
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                  }`}
+                />
+                {isOnline ? 'Online' : 'Offline'}
+              </span>
+
               <button
                 type="button"
-                onClick={() => setAdminOnlyMode(false)}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm cursor-pointer shrink-0"
+                onClick={() => setPortalMode('home')}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0B1120] hover:bg-slate-800 text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                ← शाला सेटअप पर जाएं
+                <Home className="w-4 h-4" />
+                <span>मुख्य पृष्ठ</span>
               </button>
             </div>
-          </header>
-          <main className="max-w-7xl mx-auto p-3.5 sm:p-6">
-            <AdminDashboard />
-          </main>
-        </div>
-      );
-    }
+          </div>
+        </header>
+        <main className="max-w-7xl mx-auto p-3.5 sm:p-6">
+          <AdminDashboard />
+        </main>
+      </div>
+    );
+  }
 
+  /* ================= PORTAL MODE 3: SCHOOL PORTAL (ONBOARDING OR DASHBOARD) ================= */
+  if (!state.school.setupCompleted) {
     return (
       <OnboardingScreen
         initialSchool={state.school}
         onComplete={handleOnboardingComplete}
-        onOpenAdminPortal={() => setAdminOnlyMode(true)}
+        onBackToGateway={() => setPortalMode('home')}
       />
     );
   }
@@ -583,9 +638,9 @@ export default function App() {
           </div>
         </div>
 
-        {/* Navigation Links */}
+        {/* Navigation Links (Pure School Portal — Admin/CAC is cleanly separated at Home) */}
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+          {SCHOOL_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
@@ -641,6 +696,14 @@ export default function App() {
           >
             <ArrowLeftRight className="w-3.5 h-3.5" />
             अन्य शाला खोलें (Switch School)
+          </button>
+          <button
+            type="button"
+            onClick={() => setPortalMode('home')}
+            className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-[#0B1120] hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+          >
+            <Home className="w-3.5 h-3.5" />
+            मुख्य पृष्ठ (स्कूल / एडमिन)
           </button>
         </div>
       </aside>
@@ -764,10 +827,19 @@ export default function App() {
             </span>
           </div>
 
-          {/* Mobile Sticky Top Navigation Bar (Zero overlap with bottom badges / gesture bars) */}
+          {/* Mobile Sticky Top Navigation Bar (Pure School Portal + Quick Home button) */}
           <nav className="lg:hidden border-t border-slate-200/80 bg-white px-2 py-1.5 overflow-x-auto">
             <div className="flex items-center gap-1 min-w-max">
-              {NAV_ITEMS.map((item) => {
+              <button
+                type="button"
+                onClick={() => setPortalMode('home')}
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1 bg-[#0B1120] text-white shrink-0 cursor-pointer"
+                title="मुख्य पृष्ठ (स्कूल / एडमिन चयन)"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>होम</span>
+              </button>
+              {SCHOOL_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 return (
@@ -884,8 +956,6 @@ export default function App() {
               settings={state.settings}
             />
           )}
-
-          {activeTab === 'admin' && <AdminDashboard />}
 
           {activeTab === 'settings' && (
             <SettingsBackup

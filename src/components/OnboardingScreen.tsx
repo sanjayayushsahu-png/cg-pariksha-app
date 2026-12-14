@@ -16,13 +16,13 @@ import {
 interface OnboardingScreenProps {
   initialSchool: SchoolProfile;
   onComplete: (profile: SchoolProfile, loadDemo: boolean) => void;
-  onOpenAdminPortal: () => void;
+  onBackToGateway: () => void;
 }
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   initialSchool,
   onComplete,
-  onOpenAdminPortal,
+  onBackToGateway,
 }) => {
   const [district, setDistrict] = useState(initialSchool.district || 'बेमेतरा');
   const [block, setBlock] = useState(initialSchool.block || 'साजा');
@@ -77,11 +77,10 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <div className="mt-4">
             <button
               type="button"
-              onClick={onOpenAdminPortal}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-sky-800 hover:bg-sky-50 font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer"
+              onClick={onBackToGateway}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/95 text-slate-900 hover:bg-white font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer"
             >
-              <ShieldCheck className="w-4 h-4 text-sky-600" />
-              ब्लॉक एडमिन / संकुल (CAC) सीधा लॉग-इन करें
+              ← मुख्य द्वार (स्कूल / एडमिन चयन) पर वापस जाएं
             </button>
           </div>
         </div>
