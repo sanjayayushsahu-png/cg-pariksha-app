@@ -1,10 +1,31 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { AdminRole, AdminUser, CloudSchoolRecord } from '../types';
+import {
+  AdminRole,
+  AdminUser,
+  AppSettings,
+  CloudSchoolRecord,
+  ExamLockInfo,
+  ExamType,
+  ExamWindowRule,
+  MarksEntryWindowConfig,
+} from '../types';
 import {
   DEFAULT_SETTINGS,
   mergeBackupStates,
   PersistedState,
 } from './storage';
+
+export const PORTAL_CONFIG_UDISE = '__PORTAL_CONFIG__';
+export const PORTAL_CONFIG_SESSION = 'GLOBAL';
+const MARKS_WINDOW_CACHE_KEY = 'cg_pariksha_marks_window_config_v1';
+
+export const DEFAULT_MARKS_WINDOW_CONFIG: MarksEntryWindowConfig = {
+  exams: {
+    quarterly: { isOpen: true, startAt: '', endAt: '', notice: '' },
+    halfYearly: { isOpen: true, startAt: '', endAt: '', notice: '' },
+    annual: { isOpen: true, startAt: '', endAt: '', notice: '' },
+  },
+};
 
 /**
  * Formats an ISO timestamp as DD/MM/YYYY HH:MM in local time
@@ -301,7 +322,11 @@ export async function fetchAllSyncedSchools(): Promise<FetchSchoolsResult> {
       };
     }
 
-    const rows = (data ?? []) as CloudSchoolRecord[];
+    const rows = ((data ?? []) as CloudSchoolRecord[]).filter(
+      (r) =>
+        r.udise_code !== PORTAL_CONFIG_UDISE &&
+        !String(r.udise_code || '').startsWith('__')
+    );
     return {
       ok: true,
       records: rows,
@@ -723,6 +748,370 @@ export async function registerClusterSchool(payload: {
       ok: true,
       record: data as CloudSchoolRecord,
       message: `"${schoolName}" (UDISE: ${udise}) सफलतापूर्वक संकुल "${cluster}" में जुड़ गया!`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'नेटवर्क त्रुटि',
+    };
+  }
+}
+
+/* ================= MARKS ENTRY TIME-WINDOW & LOCK CONTROL ================= */
+
+function normalizeMarksWindowConfig(raw: unknown): MarksEntryWindowConfig {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<MarksEntryWindowConfig>;
+  const examsRaw = (obj.exams && typeof obj.exams === 'object'
+    ? obj.exams
+    : {}) as Partial<Record<ExamType, Partial<ExamWindowRule>>>;
+
+  const normalizeRule = (r?: Partial<ExamWindowRule>): ExamWindowRule => ({
+    isOpen: r?.isOpen !== undefined ? Boolean(r.isOpen) : true,
+    startAt: typeof r?.startAt === 'string' ? r.startAt : '',
+    endAt: typeof r?.endAt === 'string' ? r.endAt : '',
+    notice: typeof r?.notice === 'string' ? r.notice : '',
+  });
+
+  return {
+    exams: {
+      quarterly: normalizeRule(examsRaw.quarterly),
+      halfYearly: normalizeRule(examsRaw.halfYearly),
+      annual: normalizeRule(examsRaw.annual),
+    },
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined,
+    updatedBy: typeof obj.updatedBy === 'string' ? obj.updatedBy : undefined,
+  };
+}
+
+export function loadCachedMarksWindowConfig(): MarksEntryWindowConfig {
+  try {
+    const raw = localStorage.getItem(MARKS_WINDOW_CACHE_KEY);
+    if (!raw) return DEFAULT_MARKS_WINDOW_CONFIG;
+    return normalizeMarksWindowConfig(JSON.parse(raw));
+  } catch {
+    return DEFAULT_MARKS_WINDOW_CONFIG;
+  }
+}
+
+export function saveCachedMarksWindowConfig(config: MarksEntryWindowConfig): void {
+  try {
+    localStorage.setItem(MARKS_WINDOW_CACHE_KEY, JSON.stringify(config));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function formatLocalDateTimeDisplay(dt?: string): string {
+  if (!dt) return '';
+  const d = new Date(dt);
+  if (Number.isNaN(d.getTime())) return dt;
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  let hh = d.getHours();
+  const min = String(d.getMinutes()).padStart(2, '0');
+  const ampm = hh >= 12 ? 'PM' : 'AM';
+  hh = hh % 12 || 12;
+  return `${dd}/${mm}/${yyyy} ${String(hh).padStart(2, '0')}:${min} ${ampm}`;
+}
+
+export interface EvaluatedExamEntryStatus {
+  canEdit: boolean;
+  reasonCode: 'open' | 'admin_closed' | 'before_start' | 'after_end' | 'school_locked';
+  bannerTitle: string;
+  bannerDetail: string;
+  adminRule: ExamWindowRule;
+  schoolLocked: boolean;
+  schoolLockedAt?: string;
+  schoolLockedBy?: string;
+}
+
+/**
+ * Evaluates whether marks entry for a given exam is currently editable,
+ * checking Block Admin's global open/close + Start/End time window AND the school's own Final Lock.
+ */
+export function evaluateExamEntryStatus(
+  examType: ExamType,
+  windowConfig: MarksEntryWindowConfig,
+  schoolExamLocks?: Partial<Record<ExamType, ExamLockInfo>>,
+  now: Date = new Date()
+): EvaluatedExamEntryStatus {
+  const adminRule =
+    windowConfig?.exams?.[examType] ?? DEFAULT_MARKS_WINDOW_CONFIG.exams[examType];
+  const lockInfo = schoolExamLocks?.[examType];
+  const schoolLocked = Boolean(lockInfo?.locked);
+
+  // 1. Admin manually closed entry
+  if (!adminRule.isOpen) {
+    return {
+      canEdit: false,
+      reasonCode: 'admin_closed',
+      bannerTitle: 'ब्लॉक एडमिन द्वारा अंक प्रविष्टि बंद (लॉक) की गई है',
+      bannerDetail:
+        adminRule.notice?.trim() ||
+        'इस परीक्षा की अंक प्रविष्टि वर्तमान में विकासखंड एडमिन (BEO/BRC) द्वारा बंद है। केवल एडमिन इसे पुनः खोल सकते हैं।',
+      adminRule,
+      schoolLocked,
+      schoolLockedAt: lockInfo?.lockedAt,
+      schoolLockedBy: lockInfo?.lockedBy,
+    };
+  }
+
+  // 2. Admin scheduled a start time that hasn't arrived yet
+  if (adminRule.startAt) {
+    const startDate = new Date(adminRule.startAt);
+    if (!Number.isNaN(startDate.getTime()) && now.getTime() < startDate.getTime()) {
+      return {
+        canEdit: false,
+        reasonCode: 'before_start',
+        bannerTitle: 'अंक प्रविष्टि का निर्धारित समय अभी शुरू नहीं हुआ है',
+        bannerDetail: `अंक प्रविष्टि ${formatLocalDateTimeDisplay(adminRule.startAt)} से प्रारंभ होगी।${
+          adminRule.notice?.trim() ? ` • ${adminRule.notice.trim()}` : ''
+        }`,
+        adminRule,
+        schoolLocked,
+        schoolLockedAt: lockInfo?.lockedAt,
+        schoolLockedBy: lockInfo?.lockedBy,
+      };
+    }
+  }
+
+  // 3. Admin scheduled an end time that has passed (auto-closed!)
+  if (adminRule.endAt) {
+    const endDate = new Date(adminRule.endAt);
+    if (!Number.isNaN(endDate.getTime()) && now.getTime() > endDate.getTime()) {
+      return {
+        canEdit: false,
+        reasonCode: 'after_end',
+        bannerTitle: 'निर्धारित समय-सीमा पूर्ण — अंक प्रविष्टि स्वतः बंद हो गई है',
+        bannerDetail: `अंतिम समय-सीमा (${formatLocalDateTimeDisplay(adminRule.endAt)}) समाप्त हो चुकी है। डेटा में छेड़छाड़ रोकने हेतु प्रविष्टि लॉक है। पुनः खुलवाने के लिए ब्लॉक एडमिन से संपर्क करें।`,
+        adminRule,
+        schoolLocked,
+        schoolLockedAt: lockInfo?.lockedAt,
+        schoolLockedBy: lockInfo?.lockedBy,
+      };
+    }
+  }
+
+  // 4. School itself finalized & locked this exam's entry
+  if (schoolLocked) {
+    const lockedTimeStr = lockInfo?.lockedAt
+      ? ` (${formatSyncTimestamp(lockInfo.lockedAt)})`
+      : '';
+    const byStr =
+      lockInfo?.lockedBy === 'admin'
+        ? 'ब्लॉक एडमिन द्वारा'
+        : 'शाला द्वारा पूर्ण होने पर';
+    return {
+      canEdit: false,
+      reasonCode: 'school_locked',
+      bannerTitle: 'अंक प्रविष्टि लॉक (Final Locked) की जा चुकी है',
+      bannerDetail: `यह परीक्षा ${byStr} लॉक की गई है${lockedTimeStr}। डेटा सुरक्षित है — संशोधन हेतु केवल ब्लॉक एडमिन (BRC) ही अनलॉक कर सकते हैं।`,
+      adminRule,
+      schoolLocked: true,
+      schoolLockedAt: lockInfo?.lockedAt,
+      schoolLockedBy: lockInfo?.lockedBy,
+    };
+  }
+
+  // 5. Open for editing!
+  const deadlineText = adminRule.endAt
+    ? `अंतिम समय-सीमा: ${formatLocalDateTimeDisplay(adminRule.endAt)}`
+    : 'अंक प्रविष्टि चालू है — पूर्ण होने पर डेटा को लॉक कर दें।';
+
+  return {
+    canEdit: true,
+    reasonCode: 'open',
+    bannerTitle: 'अंक प्रविष्टि खुली है',
+    bannerDetail: adminRule.notice?.trim()
+      ? `${deadlineText} • ${adminRule.notice.trim()}`
+      : deadlineText,
+    adminRule,
+    schoolLocked: false,
+  };
+}
+
+/**
+ * Fetches Block Admin's global marks entry time-window config from Supabase (with local cache fallback).
+ */
+export async function fetchMarksWindowConfig(): Promise<MarksEntryWindowConfig> {
+  const cached = loadCachedMarksWindowConfig();
+  if (!isSupabaseConfigured || !supabase) return cached;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return cached;
+
+  try {
+    const { data, error } = await supabase
+      .from('school_exam_sync')
+      .select('settings_data, updated_at')
+      .eq('udise_code', PORTAL_CONFIG_UDISE)
+      .eq('academic_session', PORTAL_CONFIG_SESSION)
+      .maybeSingle();
+
+    if (error || !data) return cached;
+    const settingsObj = (data.settings_data ?? {}) as Record<string, unknown>;
+    if (!settingsObj.marksWindowConfig) return cached;
+
+    const normalized = normalizeMarksWindowConfig(settingsObj.marksWindowConfig);
+    saveCachedMarksWindowConfig(normalized);
+    return normalized;
+  } catch {
+    return cached;
+  }
+}
+
+/**
+ * Saves Block Admin's global marks entry time-window config to Supabase so all schools enforce it immediately.
+ */
+export async function saveMarksWindowConfig(
+  config: MarksEntryWindowConfig,
+  updatedBy: string = 'admin'
+): Promise<{ ok: boolean; config?: MarksEntryWindowConfig; message: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      message: 'इंटरनेट बंद है। अंक प्रविष्टि नियंत्रण सेव करने के लिए ऑनलाइन कनेक्ट करें।',
+    };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const payloadConfig: MarksEntryWindowConfig = {
+    ...normalizeMarksWindowConfig(config),
+    updatedAt: nowIso,
+    updatedBy,
+  };
+
+  try {
+    const { error } = await supabase.from('school_exam_sync').upsert(
+      {
+        udise_code: PORTAL_CONFIG_UDISE,
+        academic_session: PORTAL_CONFIG_SESSION,
+        district: 'बेमेतरा',
+        block: 'साजा',
+        cluster: '__SYSTEM__',
+        school_name: 'PORTAL_CONTROL_CONFIG',
+        total_students: 0,
+        students_data: [],
+        marks_data: {},
+        settings_data: {
+          marksWindowConfig: payloadConfig,
+        },
+        updated_at: nowIso,
+      },
+      { onConflict: 'udise_code,academic_session' }
+    );
+
+    if (error) {
+      return {
+        ok: false,
+        message: `नियंत्रण सेव करने में त्रुटि: ${error.message}`,
+      };
+    }
+
+    saveCachedMarksWindowConfig(payloadConfig);
+    return {
+      ok: true,
+      config: payloadConfig,
+      message: 'अंक प्रविष्टि समय-सीमा एवं लॉक सेटिंग्स सफलतापूर्वक लागू हो गईं! सभी स्कूलों पर तुरंत प्रभावी।',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'नेटवर्क त्रुटि',
+    };
+  }
+}
+
+/**
+ * Real-time subscription to Block Admin's global marks entry window config.
+ */
+export function subscribeToMarksWindowRealtime(
+  onUpdate: (config: MarksEntryWindowConfig) => void
+): () => void {
+  if (!isSupabaseConfigured || !supabase) return () => {};
+  const channelName = `portal-config-live-${Math.random().toString(36).slice(2, 7)}`;
+
+  const channel = supabase
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'school_exam_sync',
+        filter: `udise_code=eq.${PORTAL_CONFIG_UDISE}`,
+      },
+      (payload) => {
+        const rec = payload.new as { settings_data?: Record<string, unknown> } | undefined;
+        if (rec?.settings_data?.marksWindowConfig) {
+          const normalized = normalizeMarksWindowConfig(rec.settings_data.marksWindowConfig);
+          saveCachedMarksWindowConfig(normalized);
+          onUpdate(normalized);
+        }
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase?.removeChannel(channel);
+  };
+}
+
+/**
+ * Allows Block Admin to Lock or Unlock a specific school's Final Lock for a given exam directly in Supabase.
+ */
+export async function updateSchoolExamLockInCloud(
+  record: CloudSchoolRecord,
+  examType: ExamType,
+  locked: boolean,
+  actor: string = 'admin'
+): Promise<{ ok: boolean; updatedRecord?: CloudSchoolRecord; message: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, message: 'इंटरनेट कनेक्शन बंद है।' };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const prevSettings: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    ...(record.settings_data ?? {}),
+  };
+  const nextExamLocks: Partial<Record<ExamType, ExamLockInfo>> = {
+    ...(prevSettings.examLocks ?? {}),
+    [examType]: locked
+      ? { locked: true, lockedAt: nowIso, lockedBy: actor }
+      : { locked: false, lockedAt: nowIso, lockedBy: actor },
+  };
+  const nextSettings: AppSettings = {
+    ...prevSettings,
+    examLocks: nextExamLocks,
+  };
+
+  try {
+    const { data, error } = await supabase
+      .from('school_exam_sync')
+      .update({
+        settings_data: nextSettings,
+        updated_at: nowIso,
+      })
+      .eq('id', record.id)
+      .select('*')
+      .single();
+
+    if (error) {
+      return { ok: false, message: `लॉक स्थिति बदलने में त्रुटि: ${error.message}` };
+    }
+
+    return {
+      ok: true,
+      updatedRecord: data as CloudSchoolRecord,
+      message: locked
+        ? `${record.school_name} की अंक प्रविष्टि लॉक कर दी गई।`
+        : `${record.school_name} की अंक प्रविष्टि अनलॉक (खोल) दी गई।`,
     };
   } catch (err) {
     return {

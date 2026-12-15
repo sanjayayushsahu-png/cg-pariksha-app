@@ -132,23 +132,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* 1. Signature Diagonal Blue -> Gold Hero School Banner (WCAG AA High-Contrast) */}
+      {/* 1. Refined Royal Indigo -> Sapphire Hero School Banner (WCAG AA+ High-Contrast) */}
       <div
-        className="relative overflow-hidden rounded-3xl p-5 sm:p-7 text-white shadow-[0_10px_30px_rgba(14,116,204,0.22)]"
+        className="relative overflow-hidden rounded-3xl p-5 sm:p-7 text-white shadow-[0_12px_32px_rgba(30,58,138,0.22)]"
         style={{
           background:
-            'linear-gradient(112deg, #0E5FA8 0%, #1B82D1 56%, #D99B1E 82%, #F2BE36 100%)',
+            'linear-gradient(120deg, #172554 0%, #1E40AF 48%, #0284C7 88%, #0EA5E9 100%)',
         }}
       >
-        {/* Subtle Left Contrast Scrim so white text stays razor-sharp on all screens */}
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'linear-gradient(90deg, rgba(10,48,92,0.34) 0%, rgba(10,48,92,0.12) 62%, transparent 100%)',
-          }}
-        />
-        <div className="pointer-events-none absolute -right-12 -top-12 w-56 h-56 rounded-full bg-white/15 blur-2xl" />
+        <div className="pointer-events-none absolute -right-14 -top-14 w-60 h-60 rounded-full bg-sky-300/20 blur-2xl" />
+        <div className="pointer-events-none absolute -left-10 -bottom-16 w-52 h-52 rounded-full bg-indigo-400/15 blur-2xl" />
 
         <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="space-y-2.5 min-w-0">
@@ -156,7 +149,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <h2 className="text-xl sm:text-2xl lg:text-[26px] font-extrabold tracking-tight drop-shadow-xs leading-snug">
                 {school.schoolName}
               </h2>
-              <span className="text-xs sm:text-sm font-bold bg-white/20 backdrop-blur-xs px-2.5 py-0.5 rounded-full">
+              <span className="text-xs sm:text-sm font-extrabold bg-amber-400 text-slate-950 px-2.5 py-0.5 rounded-full shadow-xs">
                 सत्र {school.session}
               </span>
             </div>

@@ -3,6 +3,7 @@ import {
   AppSettings,
   ClassNum,
   ExamType,
+  MarksEntryWindowConfig,
   MarksStore,
   SchoolProfile,
   Student,
@@ -21,6 +22,7 @@ import {
   getSubjectsForClass,
   sortStudents,
 } from '../utils/academic';
+import { evaluateExamEntryStatus } from '../utils/cloudSync';
 import {
   User,
   BookOpen,
@@ -31,6 +33,11 @@ import {
   CheckCircle2,
   Info,
   Keyboard,
+  Lock,
+  Unlock,
+  Clock,
+  ShieldAlert,
+  X,
 } from 'lucide-react';
 
 interface MarksEntryProps {
@@ -38,6 +45,7 @@ interface MarksEntryProps {
   students: Student[];
   marks: MarksStore;
   settings: AppSettings;
+  marksWindowConfig: MarksEntryWindowConfig;
   onUpdateMark: (
     studentId: string,
     examType: ExamType,
@@ -45,6 +53,7 @@ interface MarksEntryProps {
     field: 'written' | 'project',
     value: number | null
   ) => void;
+  onLockExam: (examType: ExamType) => void;
 }
 
 type EntryMode = 'student' | 'subject' | 'grid';
@@ -54,7 +63,9 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
   students,
   marks,
   settings,
+  marksWindowConfig,
   onUpdateMark,
+  onLockExam,
 }) => {
   const allowedClasses = useMemo(
     () => getClassesForSchool(school, students),
@@ -80,6 +91,34 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('hindi');
   const [validationWarning, setValidationWarning] = useState<string>('');
+  const [showLockConfirm, setShowLockConfirm] = useState(false);
+  const [nowClock, setNowClock] = useState<Date>(() => new Date());
+
+  // Live 15-second timer so Admin's scheduled start/end deadline enforces automatically in real-time
+  useEffect(() => {
+    const id = window.setInterval(() => setNowClock(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const entryStatus = useMemo(
+    () =>
+      evaluateExamEntryStatus(
+        selectedExam,
+        marksWindowConfig,
+        settings.examLocks,
+        nowClock
+      ),
+    [selectedExam, marksWindowConfig, settings.examLocks, nowClock]
+  );
+  const isLocked = !entryStatus.canEdit;
+
+  const schoolExamCompletion = useMemo(() => {
+    const total = students.length;
+    const filled = students.filter(
+      (s) => computeStudentExamResult(s, selectedExam, marks, settings).hasAnyMark
+    ).length;
+    return { total, filled };
+  }, [students, selectedExam, marks, settings]);
 
   const gridContainerRef = useRef<HTMLDivElement>(null);
 
@@ -131,6 +170,11 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
     field: 'written' | 'project',
     rawValue: string
   ) => {
+    if (isLocked) {
+      triggerWarning(entryStatus.bannerTitle);
+      return;
+    }
+
     const trimmed = rawValue.trim();
     if (trimmed === '') {
       onUpdateMark(studentId, selectedExam, subjectId, field, null);
@@ -232,7 +276,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
               onClick={() => setMode('student')}
               className={`min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer ${
                 mode === 'student'
-                  ? 'bg-sky-600 text-white shadow-sm'
+                  ? 'bg-blue-700 text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -244,7 +288,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
               onClick={() => setMode('subject')}
               className={`min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer ${
                 mode === 'subject'
-                  ? 'bg-sky-600 text-white shadow-sm'
+                  ? 'bg-blue-700 text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -256,7 +300,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
               onClick={() => setMode('grid')}
               className={`min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer ${
                 mode === 'grid'
-                  ? 'bg-sky-600 text-white shadow-sm'
+                  ? 'bg-blue-700 text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -294,14 +338,81 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
               onChange={(e) => setSelectedExam(e.target.value as ExamType)}
               className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
-              {EXAM_TYPES.map((ex) => (
-                <option key={ex.id} value={ex.id}>
-                  {ex.label}
-                </option>
-              ))}
+              {EXAM_TYPES.map((ex) => {
+                const st = evaluateExamEntryStatus(
+                  ex.id,
+                  marksWindowConfig,
+                  settings.examLocks,
+                  nowClock
+                );
+                return (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.label} — {st.canEdit ? '🔓 खुला' : '🔒 लॉक'}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>
+
+        {/* Exam Entry Lock & Admin Time-Window Status Banner */}
+        {isLocked ? (
+          <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                {entryStatus.reasonCode === 'before_start' ||
+                entryStatus.reasonCode === 'after_end' ? (
+                  <Clock className="w-5 h-5" />
+                ) : (
+                  <Lock className="w-5 h-5" />
+                )}
+              </div>
+              <div>
+                <div className="text-sm sm:text-base font-extrabold text-rose-900 flex items-center gap-2 flex-wrap">
+                  <span>{entryStatus.bannerTitle}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">
+                    READ-ONLY / लॉक
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-rose-800 mt-1 font-medium leading-relaxed">
+                  {entryStatus.bannerDetail}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50/90 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <Unlock className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-extrabold text-emerald-950 flex items-center gap-2 flex-wrap">
+                  <span>
+                    {getExamLabel(selectedExam)} — अंक प्रविष्टि खुली है
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-emerald-800 text-[11px] font-extrabold">
+                    प्रविष्टि प्रगति: {schoolExamCompletion.filled}/{schoolExamCompletion.total} छात्र
+                  </span>
+                </div>
+                <p className="text-xs text-emerald-800 mt-0.5 font-medium">
+                  {entryStatus.bannerDetail}
+                </p>
+              </div>
+            </div>
+
+            {students.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowLockConfirm(true)}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-blue-800 hover:bg-blue-900 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer shrink-0"
+              >
+                <Lock className="w-4 h-4" />
+                एंट्री पूर्ण — डेटा लॉक करें
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Strict Max Marks Info Banner */}
         <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
@@ -445,6 +556,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                           pattern="[0-9]*"
                           min={0}
                           max={rule.written}
+                          disabled={isLocked}
                           value={subRes.written ?? ''}
                           onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) =>
@@ -456,7 +568,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                             )
                           }
                           placeholder={`0-${rule.written}`}
-                          className="w-full min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none"
+                          className="w-full min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                         />
                       </div>
                       <div>
@@ -469,6 +581,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                           pattern="[0-9]*"
                           min={0}
                           max={rule.project}
+                          disabled={isLocked}
                           value={subRes.project ?? ''}
                           onFocus={(e) => e.currentTarget.select()}
                           onChange={(e) =>
@@ -480,7 +593,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                             )
                           }
                           placeholder={`0-${rule.project}`}
-                          className="w-full min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-sky-600 focus:ring-2 focus:ring-sky-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none"
+                          className="w-full min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                         />
                       </div>
                     </div>
@@ -519,6 +632,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                             pattern="[0-9]*"
                             min={0}
                             max={rule.written}
+                            disabled={isLocked}
                             data-grid-row={rowIdx}
                             data-grid-col={0}
                             value={subRes.written ?? ''}
@@ -541,7 +655,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                               )
                             }
                             placeholder={`0-${rule.written}`}
-                            className="w-22 sm:w-28 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition"
+                            className="w-22 sm:w-28 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="px-2 sm:px-3 py-2.5 text-center">
@@ -551,6 +665,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                             pattern="[0-9]*"
                             min={0}
                             max={rule.project}
+                            disabled={isLocked}
                             data-grid-row={rowIdx}
                             data-grid-col={1}
                             value={subRes.project ?? ''}
@@ -573,7 +688,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                               )
                             }
                             placeholder={`0-${rule.project}`}
-                            className="w-22 sm:w-28 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition"
+                            className="w-22 sm:w-28 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="px-3 py-3 text-center">
@@ -707,6 +822,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                             pattern="[0-9]*"
                             min={0}
                             max={rule.written}
+                            disabled={isLocked}
                             data-grid-row={rowIdx}
                             data-grid-col={0}
                             value={m.written ?? ''}
@@ -723,7 +839,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                               )
                             }
                             placeholder={`0-${rule.written}`}
-                            className="w-20 sm:w-24 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition"
+                            className="w-20 sm:w-24 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="px-2 py-2 text-center">
@@ -733,6 +849,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                             pattern="[0-9]*"
                             min={0}
                             max={rule.project}
+                            disabled={isLocked}
                             data-grid-row={rowIdx}
                             data-grid-col={1}
                             value={m.project ?? ''}
@@ -749,7 +866,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                               )
                             }
                             placeholder={`0-${rule.project}`}
-                            className="w-20 sm:w-24 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition"
+                            className="w-20 sm:w-24 min-h-[46px] px-2 rounded-xl border-2 border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-lg font-extrabold text-slate-900 bg-white outline-none transition disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                           />
                         </td>
                         <td className="px-3 py-2.5 text-center font-extrabold text-base text-slate-900">
@@ -858,6 +975,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                                 pattern="[0-9]*"
                                 min={0}
                                 max={rule.written}
+                                disabled={isLocked}
                                 data-grid-row={rowIdx}
                                 data-grid-col={wCol}
                                 value={subRes.written ?? ''}
@@ -879,7 +997,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                                     e.target.value
                                   )
                                 }
-                                className="w-14 min-h-[44px] px-1 rounded-lg border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 text-center text-sm font-extrabold text-slate-900 bg-white outline-none"
+                                className="w-14 min-h-[44px] px-1 rounded-lg border border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-sm font-extrabold text-slate-900 bg-white outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                               />
                             </td>
                             <td className="p-1 text-center border-r border-slate-300">
@@ -889,6 +1007,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                                 pattern="[0-9]*"
                                 min={0}
                                 max={rule.project}
+                                disabled={isLocked}
                                 data-grid-row={rowIdx}
                                 data-grid-col={pCol}
                                 value={subRes.project ?? ''}
@@ -910,7 +1029,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                                     e.target.value
                                   )
                                 }
-                                className="w-14 min-h-[44px] px-1 rounded-lg border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-200 text-center text-sm font-extrabold text-slate-900 bg-white outline-none"
+                                className="w-14 min-h-[44px] px-1 rounded-lg border border-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 text-center text-sm font-extrabold text-slate-900 bg-white outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:border-slate-200 disabled:cursor-not-allowed"
                               />
                             </td>
                           </React.Fragment>
@@ -937,6 +1056,71 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal for School Final Lock */}
+      {showLockConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 bg-blue-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 font-extrabold text-base">
+                <ShieldAlert className="w-5 h-5 text-amber-300" />
+                अंक प्रविष्टि लॉक (Final Lock) पुष्टि
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLockConfirm(false)}
+                className="p-1 rounded-lg hover:bg-white/15 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 space-y-1">
+                <div className="text-xs font-bold text-blue-700">परीक्षा का प्रकार:</div>
+                <div className="text-base font-extrabold text-slate-900">
+                  {getExamLabel(selectedExam)}
+                </div>
+                <div className="text-xs font-bold text-slate-700 pt-1">
+                  कुल पंजीकृत छात्र: <strong>{schoolExamCompletion.total}</strong> • अंक प्रविष्ट छात्र:{' '}
+                  <strong className="text-emerald-700">{schoolExamCompletion.filled}</strong>
+                </div>
+              </div>
+
+              {schoolExamCompletion.filled < schoolExamCompletion.total && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
+                  ध्यान दें: अभी {schoolExamCompletion.total - schoolExamCompletion.filled} छात्रों के अंक भरने शेष हैं। क्या आप फिर भी लॉक करना चाहते हैं?
+                </div>
+              )}
+
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-medium">
+                लॉक करने के बाद <strong>{getExamLabel(selectedExam)}</strong> के अंकों में कोई बदलाव या छेड़छाड़ नहीं हो सकेगी। यदि बाद में सुधार की आवश्यकता हुई, तो केवल <strong>ब्लॉक एडमिन (BEO/BRC)</strong> ही इसे अनलॉक कर सकेंगे।
+              </p>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLockConfirm(false)}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm cursor-pointer"
+                >
+                  रद्द करें
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLockExam(selectedExam);
+                    setShowLockConfirm(false);
+                  }}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-blue-800 hover:bg-blue-900 text-white font-extrabold text-sm flex items-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <Lock className="w-4 h-4" />
+                  हाँ, डेटा लॉक करें
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

@@ -77,30 +77,31 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F7FB] flex items-center justify-center p-3 sm:p-5">
-      <div className="w-full max-w-xl bg-white rounded-3xl shadow-[0_12px_40px_rgba(15,23,42,0.08)] overflow-visible border border-slate-100">
-        {/* Header Banner — Smart Pathshala Blue-Gold Gradient */}
+    <div className="min-h-screen bg-[#F6F8FC] flex items-center justify-center p-3 sm:p-5">
+      <div className="w-full max-w-xl bg-white rounded-3xl shadow-[0_14px_44px_rgba(30,58,138,0.10)] overflow-visible border border-slate-200/80">
+        {/* Header Banner — Refined Royal Indigo-Sapphire Gradient */}
         <div
           className="px-6 py-7 text-white text-center rounded-t-3xl relative overflow-hidden"
           style={{
             background:
-              'linear-gradient(112deg, #0E5FA8 0%, #1B82D1 58%, #D99B1E 84%, #F2BE36 100%)',
+              'linear-gradient(122deg, #172554 0%, #1E40AF 52%, #0284C7 100%)',
           }}
         >
-          <div className="inline-flex items-center justify-center w-18 h-18 rounded-2xl bg-white shadow-lg mb-3 p-1.5 overflow-hidden">
+          <div className="pointer-events-none absolute -right-12 -top-12 w-48 h-48 rounded-full bg-sky-300/20 blur-2xl" />
+          <div className="inline-flex items-center justify-center w-18 h-18 rounded-2xl bg-white shadow-lg mb-3 p-1.5 overflow-hidden relative z-10">
             <BrandLogo className="w-full h-full" />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight drop-shadow-xs">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight drop-shadow-xs relative z-10">
             स्मार्ट पाठशाला — परीक्षा पोर्टल
           </h1>
-          <p className="text-blue-100 text-sm sm:text-base mt-1.5 font-medium">
+          <p className="text-blue-100 text-sm sm:text-base mt-1.5 font-medium relative z-10">
             प्रारंभिक शाला सेटअप — विकासखंड साजा, जिला बेमेतरा (44 संकुल पूर्व-लोडेड)
           </p>
-          <div className="mt-4">
+          <div className="mt-4 relative z-10">
             <button
               type="button"
               onClick={onBackToGateway}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/95 text-slate-900 hover:bg-white font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/95 text-blue-900 hover:bg-white font-extrabold text-xs sm:text-sm shadow-md transition cursor-pointer"
             >
               ← मुख्य द्वार (स्कूल / एडमिन चयन) पर वापस जाएं
             </button>

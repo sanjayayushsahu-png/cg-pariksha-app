@@ -17,9 +17,34 @@ export interface SchoolProfile {
   setupCompleted: boolean;
 }
 
+export interface ExamLockInfo {
+  locked: boolean;
+  lockedAt?: string;
+  lockedBy?: 'school' | 'admin' | string;
+}
+
+export interface ExamWindowRule {
+  /** Whether Block Admin has enabled entry for this exam (false = immediately closed) */
+  isOpen: boolean;
+  /** Optional local datetime string YYYY-MM-DDTHH:mm (start of entry window) */
+  startAt?: string;
+  /** Optional local datetime string YYYY-MM-DDTHH:mm (end of entry window — auto-locks after this) */
+  endAt?: string;
+  /** Optional Hindi instruction/notice shown to teachers on Marks Entry */
+  notice?: string;
+}
+
+export interface MarksEntryWindowConfig {
+  exams: Record<ExamType, ExamWindowRule>;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface AppSettings {
   /** For Classes 3, 4, 5 Annual Exam: 50 (40W + 10P) or 100 (80W + 20P) */
   class3to5AnnualMax: 50 | 100;
+  /** School-level Final Lock per exam (set when school finishes entry, or toggled by Block Admin) */
+  examLocks?: Partial<Record<ExamType, ExamLockInfo>>;
 }
 
 export type Gender = 'boy' | 'girl';

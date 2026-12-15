@@ -1,12 +1,12 @@
-const CACHE_NAME = 'cg-pariksha-v1797304193871';
+const CACHE_NAME = 'cg-pariksha-v1797305397577';
 const FONT_CACHE_NAME = 'cg-pariksha-fonts-v1';
 
 // Automatically replaced at build time with ALL files in dist/ (JS, CSS, HTML, icons, manifest)
 const PRECACHE_URLS = [
   "/",
   "/.htaccess",
-  "/assets/index-DnUMVKeU.js",
-  "/assets/index-kexo3Syj.css",
+  "/assets/index-I90bCHAH.css",
+  "/assets/index-YIDIvExp.js",
   "/icon-192.png",
   "/icon-512.png",
   "/icon.svg",

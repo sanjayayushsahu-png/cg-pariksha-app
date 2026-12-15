@@ -7,6 +7,8 @@ import {
   ClassNum,
   CloudSchoolRecord,
   ExamType,
+  ExamWindowRule,
+  MarksEntryWindowConfig,
 } from '../types';
 import {
   CLASS_LIST,
@@ -26,19 +28,29 @@ import { DEFAULT_SETTINGS } from '../utils/storage';
 import {
   authenticateAdminUser,
   createAdminUser,
+  DEFAULT_MARKS_WINDOW_CONFIG,
   deleteAdminUser,
   deleteSyncedSchoolRecord,
+  evaluateExamEntryStatus,
   fetchAdminUsers,
   fetchAllSyncedSchools,
+  fetchMarksWindowConfig,
+  formatLocalDateTimeDisplay,
   formatSyncTimestamp,
+  loadCachedMarksWindowConfig,
   registerClusterSchool,
+  saveMarksWindowConfig,
   toggleAdminUserActive,
   updateAdminUserPin,
+  updateSchoolExamLockInCloud,
 } from '../utils/cloudSync';
 import { ClusterSelect } from './ClusterSelect';
 import {
   ShieldCheck,
   Lock,
+  Unlock,
+  Clock,
+  Save,
   RefreshCw,
   FileSpreadsheet,
   Building2,
@@ -88,8 +100,23 @@ export const AdminDashboard: React.FC = () => {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  // Sub-tab inside Admin Dashboard (Both Block Admin & CAC get 'reports' + 'schools'; Block Admin also gets 'users')
-  const [adminSubTab, setAdminSubTab] = useState<'reports' | 'schools' | 'users'>('reports');
+  // Sub-tab inside Admin Dashboard (Both Block Admin & CAC get 'reports' + 'schools'; Block Admin also gets 'lockControl' + 'users')
+  const [adminSubTab, setAdminSubTab] = useState<
+    'reports' | 'schools' | 'lockControl' | 'users'
+  >('reports');
+
+  // Block Admin Marks Entry Time-Window & Lock Control state
+  const [windowConfig, setWindowConfig] = useState<MarksEntryWindowConfig>(() =>
+    loadCachedMarksWindowConfig()
+  );
+  const [loadingWindowConfig, setLoadingWindowConfig] = useState(false);
+  const [savingWindowConfig, setSavingWindowConfig] = useState(false);
+  const [windowControlMsg, setWindowControlMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [lockSearchQuery, setLockSearchQuery] = useState('');
+  const [togglingLockKey, setTogglingLockKey] = useState<string | null>(null);
 
   // Add Cluster School form state (CAC locked to own cluster; Block Admin can choose any cluster)
   const [newSchoolCluster, setNewSchoolCluster] = useState('मोहतरा');
@@ -168,6 +195,7 @@ export const AdminDashboard: React.FC = () => {
       setNewSchoolCluster(res.user.cluster);
     } else {
       setSelectedCluster('all');
+      void handleLoadWindowConfig();
     }
   };
 
@@ -264,6 +292,87 @@ export const AdminDashboard: React.FC = () => {
       }
     } else {
       void handleFetchCloudData();
+    }
+  };
+
+  const handleLoadWindowConfig = async () => {
+    setLoadingWindowConfig(true);
+    const cfg = await fetchMarksWindowConfig();
+    setWindowConfig(cfg);
+    setLoadingWindowConfig(false);
+  };
+
+  const handleUpdateExamWindowRule = (
+    examType: ExamType,
+    patch: Partial<ExamWindowRule>
+  ) => {
+    setWindowConfig((prev) => ({
+      ...prev,
+      exams: {
+        ...prev.exams,
+        [examType]: {
+          ...(prev.exams?.[examType] ?? DEFAULT_MARKS_WINDOW_CONFIG.exams[examType]),
+          ...patch,
+        },
+      },
+    }));
+  };
+
+  const toLocalDateTimeInputValue = (d: Date): string => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+  };
+
+  const handleQuickWindowPreset = (examType: ExamType, addHours: number) => {
+    const now = new Date();
+    const end = new Date(now.getTime() + addHours * 3600 * 1000);
+    handleUpdateExamWindowRule(examType, {
+      isOpen: true,
+      startAt: toLocalDateTimeInputValue(now),
+      endAt: toLocalDateTimeInputValue(end),
+    });
+  };
+
+  const handleSaveWindowConfig = async () => {
+    setSavingWindowConfig(true);
+    setWindowControlMsg(null);
+    const res = await saveMarksWindowConfig(
+      windowConfig,
+      currentUser?.username || 'admin'
+    );
+    setSavingWindowConfig(false);
+    if (res.ok && res.config) {
+      setWindowConfig(res.config);
+      setWindowControlMsg({ type: 'success', text: res.message });
+    } else {
+      setWindowControlMsg({ type: 'error', text: res.message });
+    }
+  };
+
+  const handleToggleSchoolExamLock = async (
+    record: CloudSchoolRecord,
+    examType: ExamType,
+    nextLocked: boolean
+  ) => {
+    const key = `${record.id}_${examType}`;
+    setTogglingLockKey(key);
+    setWindowControlMsg(null);
+    const res = await updateSchoolExamLockInCloud(
+      record,
+      examType,
+      nextLocked,
+      currentUser?.username || 'admin'
+    );
+    setTogglingLockKey(null);
+    if (res.ok && res.updatedRecord) {
+      setRecords((prev) =>
+        prev.map((r) => (r.id === record.id ? res.updatedRecord! : r))
+      );
+      setWindowControlMsg({ type: 'success', text: res.message });
+    } else {
+      setWindowControlMsg({ type: 'error', text: res.message });
     }
   };
 
@@ -892,7 +1001,7 @@ export const AdminDashboard: React.FC = () => {
     return (
       <div className="max-w-md mx-auto mt-4 bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-5">
         <div className="text-center">
-          <div className="w-16 h-16 rounded-2xl bg-sky-50 border border-sky-200 text-sky-600 flex items-center justify-center mx-auto mb-3">
+          <div className="w-16 h-16 rounded-2xl bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center mx-auto mb-3">
             <Lock className="w-8 h-8" />
           </div>
           <h2 className="text-xl font-extrabold text-slate-900">
@@ -914,7 +1023,7 @@ export const AdminDashboard: React.FC = () => {
             }}
             className={`min-h-[42px] rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
               loginRoleHint === 'block_admin'
-                ? 'bg-sky-600 text-white shadow-xs'
+                ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -929,7 +1038,7 @@ export const AdminDashboard: React.FC = () => {
             }}
             className={`min-h-[42px] rounded-lg text-xs sm:text-sm font-extrabold transition cursor-pointer ${
               loginRoleHint === 'cac'
-                ? 'bg-sky-600 text-white shadow-xs'
+                ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -990,7 +1099,7 @@ export const AdminDashboard: React.FC = () => {
           <button
             type="submit"
             disabled={authLoading}
-            className="w-full min-h-[48px] py-3 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            className="w-full min-h-[48px] py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-sm cursor-pointer"
           >
             <ShieldCheck className="w-5 h-5" />
             {authLoading ? 'जाँच हो रही है...' : 'लॉग-इन करें'}
@@ -1050,7 +1159,7 @@ export const AdminDashboard: React.FC = () => {
                 onClick={() => setAdminSubTab('reports')}
                 className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
                   adminSubTab === 'reports'
-                    ? 'bg-sky-600 text-white shadow-xs'
+                    ? 'bg-teal-700 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -1065,7 +1174,7 @@ export const AdminDashboard: React.FC = () => {
                 }}
                 className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
                   adminSubTab === 'schools'
-                    ? 'bg-sky-600 text-white shadow-xs'
+                    ? 'bg-teal-700 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -1076,12 +1185,30 @@ export const AdminDashboard: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
+                    setAdminSubTab('lockControl');
+                    setWindowControlMsg(null);
+                    void handleLoadWindowConfig();
+                  }}
+                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                    adminSubTab === 'lockControl'
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  अंक प्रविष्टि नियंत्रण
+                </button>
+              )}
+              {isBlockAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
                     setAdminSubTab('users');
                     void handleLoadAdminUsers();
                   }}
                   className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
                     adminSubTab === 'users'
-                      ? 'bg-sky-600 text-white shadow-xs'
+                      ? 'bg-teal-700 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -1800,6 +1927,334 @@ export const AdminDashboard: React.FC = () => {
                         </tr>
                       );
                     })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : adminSubTab === 'lockControl' && isBlockAdmin ? (
+        /* ================= SUB-TAB C: BLOCK ADMIN MARKS ENTRY WINDOW & LOCK CONTROL ================= */
+        <div className="space-y-5">
+          {windowControlMsg && (
+            <div
+              className={`p-3.5 rounded-xl border text-sm font-bold flex items-center gap-2 ${
+                windowControlMsg.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-rose-50 border-rose-300 text-rose-800'
+              }`}
+            >
+              {windowControlMsg.type === 'success' ? (
+                <CheckCircle2 className="w-5 h-5 shrink-0" />
+              ) : (
+                <AlertCircle className="w-5 h-5 shrink-0" />
+              )}
+              {windowControlMsg.text}
+            </div>
+          )}
+
+          {/* Global Block-Wide Schedule & Open/Close Controls */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-base sm:text-lg flex items-center gap-2">
+                  <Clock className="w-5 h-5 text-teal-700" />
+                  अंक प्रविष्टि समय-सीमा एवं लॉक नियंत्रण (Block-Wide Control)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  एडमिन समयानुसार किसी भी परीक्षा की अंक प्रविष्टि खोल या बंद कर सकते हैं — अंतिम समय पूर्ण होते ही सभी स्कूलों में अंक प्रविष्टि स्वतः लॉक हो जाएगी।
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleLoadWindowConfig()}
+                  disabled={loadingWindowConfig}
+                  className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingWindowConfig ? 'animate-spin' : ''}`} />
+                  रिफ्रेश
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveWindowConfig()}
+                  disabled={savingWindowConfig}
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-extrabold text-sm flex items-center gap-2 shadow-sm cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  {savingWindowConfig ? 'सहेजा जा रहा है...' : 'नियंत्रण सहेजें व लागू करें'}
+                </button>
+              </div>
+            </div>
+
+            {windowConfig.updatedAt && (
+              <div className="text-[11px] font-bold text-slate-500">
+                अंतिम अपडेट: <span className="font-mono text-slate-700">{formatSyncTimestamp(windowConfig.updatedAt)}</span>
+                {windowConfig.updatedBy ? ` (${windowConfig.updatedBy})` : ''}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {EXAM_TYPES.map((ex) => {
+                const rule =
+                  windowConfig.exams?.[ex.id] ?? DEFAULT_MARKS_WINDOW_CONFIG.exams[ex.id];
+                const evalSt = evaluateExamEntryStatus(ex.id, windowConfig);
+
+                return (
+                  <div
+                    key={ex.id}
+                    className={`rounded-2xl border-2 p-4 space-y-3.5 transition ${
+                      evalSt.canEdit
+                        ? 'border-emerald-200 bg-emerald-50/30'
+                        : 'border-rose-200 bg-rose-50/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-extrabold text-slate-900 text-sm sm:text-base">
+                        {ex.label}
+                      </h4>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold ${
+                          evalSt.canEdit
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        {evalSt.canEdit
+                          ? '🔓 अभी खुली है'
+                          : evalSt.reasonCode === 'after_end'
+                            ? '⏰ समय पूर्ण (बंद)'
+                            : evalSt.reasonCode === 'before_start'
+                              ? '⏳ समय शेष (बंद)'
+                              : '🔒 बंद / लॉक'}
+                      </span>
+                    </div>
+
+                    {/* Immediate Open / Close Toggle */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateExamWindowRule(ex.id, { isOpen: true })}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                          rule.isOpen
+                            ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-emerald-50'
+                        }`}
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        एंट्री खोलें
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateExamWindowRule(ex.id, { isOpen: false })}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                          !rule.isOpen
+                            ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-rose-50'
+                        }`}
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        एंट्री बंद करें
+                      </button>
+                    </div>
+
+                    {/* Scheduled Start & End Date-Time */}
+                    <div className="space-y-2.5 pt-1">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          प्रारंभ दिनांक व समय (वैकल्पिक):
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={rule.startAt || ''}
+                          onChange={(e) =>
+                            handleUpdateExamWindowRule(ex.id, { startAt: e.target.value })
+                          }
+                          className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          अंतिम समय-सीमा (इसके बाद स्वतः लॉक):
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={rule.endAt || ''}
+                          onChange={(e) =>
+                            handleUpdateExamWindowRule(ex.id, { endAt: e.target.value })
+                          }
+                          className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900"
+                        />
+                      </div>
+
+                      {/* Quick Time Presets */}
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleQuickWindowPreset(ex.id, 24)}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 text-[10px] font-extrabold text-teal-800 cursor-pointer"
+                        >
+                          +24 घंटे
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickWindowPreset(ex.id, 72)}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 text-[10px] font-extrabold text-teal-800 cursor-pointer"
+                        >
+                          +3 दिन
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickWindowPreset(ex.id, 168)}
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-teal-50 border border-slate-200 text-[10px] font-extrabold text-teal-800 cursor-pointer"
+                        >
+                          +7 दिन
+                        </button>
+                        {(rule.startAt || rule.endAt) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateExamWindowRule(ex.id, { startAt: '', endAt: '' })
+                            }
+                            className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10px] font-extrabold text-rose-700 cursor-pointer"
+                          >
+                            समय हटाएँ
+                          </button>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          शिक्षकों के लिए सूचना (वैकल्पिक):
+                        </label>
+                        <input
+                          type="text"
+                          value={rule.notice || ''}
+                          onChange={(e) =>
+                            handleUpdateExamWindowRule(ex.id, { notice: e.target.value })
+                          }
+                          placeholder="जैसे: 20 दिसंबर शाम 5 बजे तक अंक भरकर लॉक करें"
+                          className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                        />
+                      </div>
+
+                      {rule.endAt && (
+                        <div className="text-[11px] font-bold text-slate-600 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200">
+                          निर्धारित समाप्ति:{' '}
+                          <span className="text-slate-900">
+                            {formatLocalDateTimeDisplay(rule.endAt)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Per-School Final Lock Management Table */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-sm sm:text-base flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-teal-700" />
+                  शाला-वार अंक प्रविष्टि लॉक / अनलॉक प्रबंधन ({sessionFilteredRecords.length} शालाएं)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  यदि किसी स्कूल ने अंक प्रविष्टि लॉक कर दी हो और सुधार की आवश्यकता हो, तो ब्लॉक एडमिन यहाँ से 1 क्लिक में अनलॉक या लॉक कर सकते हैं।
+                </p>
+              </div>
+              <input
+                type="text"
+                value={lockSearchQuery}
+                onChange={(e) => setLockSearchQuery(e.target.value)}
+                placeholder="स्कूल नाम, संकुल या UDISE खोजें..."
+                className="min-h-[40px] w-full sm:w-64 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+              />
+            </div>
+
+            {sessionFilteredRecords.length === 0 ? (
+              <div className="p-8 text-center text-sm font-bold text-slate-500">
+                इस सत्र में अभी कोई स्कूल डेटा उपलब्ध नहीं है।
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <tr>
+                      <th className="px-3 py-3 text-left font-extrabold">संकुल</th>
+                      <th className="px-3 py-3 text-left font-extrabold">स्कूल का नाम / UDISE</th>
+                      {EXAM_TYPES.map((ex) => (
+                        <th key={ex.id} className="px-3 py-3 text-center font-extrabold">
+                          {ex.shortLabel}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {sessionFilteredRecords
+                      .filter((rec) => {
+                        const q = lockSearchQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          rec.school_name.toLowerCase().includes(q) ||
+                          rec.cluster.toLowerCase().includes(q) ||
+                          rec.udise_code.includes(q)
+                        );
+                      })
+                      .map((rec) => {
+                        const examLocks = rec.settings_data?.examLocks ?? {};
+                        return (
+                          <tr key={rec.id} className="hover:bg-slate-50">
+                            <td className="px-3 py-3 font-bold text-slate-700">{rec.cluster}</td>
+                            <td className="px-3 py-3">
+                              <div className="font-extrabold text-slate-900">{rec.school_name}</div>
+                              <div className="text-[11px] font-mono text-slate-500">
+                                UDISE: {rec.udise_code} • {rec.total_students} छात्र
+                              </div>
+                            </td>
+                            {EXAM_TYPES.map((ex) => {
+                              const locked = Boolean(examLocks[ex.id]?.locked);
+                              const busy = togglingLockKey === `${rec.id}_${ex.id}`;
+                              return (
+                                <td key={ex.id} className="px-3 py-3 text-center">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void handleToggleSchoolExamLock(rec, ex.id, !locked)
+                                    }
+                                    className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                                      locked
+                                        ? 'bg-rose-100 hover:bg-emerald-100 text-rose-800 hover:text-emerald-800 border border-rose-200'
+                                        : 'bg-emerald-50 hover:bg-rose-100 text-emerald-800 hover:text-rose-800 border border-emerald-200'
+                                    }`}
+                                    title={
+                                      locked
+                                        ? 'क्लिक करके इस स्कूल के लिए अनलॉक करें'
+                                        : 'क्लिक करके इस स्कूल के लिए लॉक करें'
+                                    }
+                                  >
+                                    {locked ? (
+                                      <>
+                                        <Lock className="w-3.5 h-3.5" />
+                                        {busy ? '...' : 'लॉक (अनलॉक करें)'}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Unlock className="w-3.5 h-3.5" />
+                                        {busy ? '...' : 'खुला (लॉक करें)'}
+                                      </>
+                                    )}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>

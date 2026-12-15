@@ -4,6 +4,7 @@ import {
   AppSettings,
   CloudSchoolRecord,
   ExamType,
+  MarksEntryWindowConfig,
   SchoolProfile,
   Student,
 } from './types';
@@ -22,8 +23,12 @@ import {
 } from './utils/storage';
 import {
   cloudRecordToPersistedState,
+  evaluateExamEntryStatus,
+  fetchMarksWindowConfig,
   fetchSchoolCloudRecord,
   formatSyncTimestamp,
+  loadCachedMarksWindowConfig,
+  subscribeToMarksWindowRealtime,
   subscribeToSchoolRealtime,
   syncSchoolDataToCloud,
 } from './utils/cloudSync';
@@ -93,6 +98,9 @@ export default function App() {
   // Cloud Sync & Live Realtime UI state
   const [isSyncing, setIsSyncing] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [marksWindowConfig, setMarksWindowConfig] = useState<MarksEntryWindowConfig>(() =>
+    loadCachedMarksWindowConfig()
+  );
   const [syncNotice, setSyncNotice] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -187,8 +195,16 @@ export default function App() {
         ? incomingState.marks
         : merged.marks;
 
+      // Always reflect remote exam lock/unlock changes (e.g. Block Admin unlock or another teacher locking)
+      const remoteExamLocks = incomingState.settings.examLocks;
+      const mergedSettings: AppSettings = {
+        ...prev.settings,
+        ...(remoteExamLocks ? { examLocks: remoteExamLocks } : {}),
+      };
+
       return {
         ...prev,
+        settings: mergedSettings,
         students: finalStudents,
         marks: finalMarks,
         syncMeta: {
@@ -231,6 +247,28 @@ export default function App() {
   const handleCloudSync = useCallback(() => {
     void runCloudSync(true);
   }, [runCloudSync]);
+
+  // 0. Live Block Admin Marks Entry Time-Window Config (fetch + real-time push + 30s refresh)
+  useEffect(() => {
+    if (!isOnline) return;
+    let active = true;
+    void fetchMarksWindowConfig().then((cfg) => {
+      if (active) setMarksWindowConfig(cfg);
+    });
+    const unsubCfg = subscribeToMarksWindowRealtime((cfg) => {
+      if (active) setMarksWindowConfig(cfg);
+    });
+    const cfgPoll = window.setInterval(() => {
+      void fetchMarksWindowConfig().then((cfg) => {
+        if (active) setMarksWindowConfig(cfg);
+      });
+    }, 30000);
+    return () => {
+      active = false;
+      unsubCfg();
+      window.clearInterval(cfgPoll);
+    };
+  }, [isOnline]);
 
   // 1. Live Supabase Realtime subscription + initial pull + 15s fallback sync for same school (valid 11-digit UDISE + Session)
   const activeUdise = (state.school.udiseCode ?? '').trim();
@@ -403,6 +441,15 @@ export default function App() {
     value: number | null
   ) => {
     setState((prev) => {
+      const entryStatus = evaluateExamEntryStatus(
+        examType,
+        marksWindowConfig,
+        prev.settings.examLocks
+      );
+      if (!entryStatus.canEdit) {
+        return prev;
+      }
+
       const studentMarks = prev.marks[studentId] ?? {};
       const examMarks = studentMarks[examType] ?? {};
       const prevSub = examMarks[subjectId] ?? { written: null, project: null };
@@ -424,6 +471,29 @@ export default function App() {
         },
         syncMeta: { ...prev.syncMeta, isSynced: false },
       };
+    });
+  };
+
+  const handleLockSchoolExam = (examType: ExamType) => {
+    const nowIso = new Date().toISOString();
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        examLocks: {
+          ...(prev.settings.examLocks ?? {}),
+          [examType]: {
+            locked: true,
+            lockedAt: nowIso,
+            lockedBy: 'school',
+          },
+        },
+      },
+      syncMeta: { ...prev.syncMeta, isSynced: false },
+    }));
+    setSyncNotice({
+      type: 'success',
+      text: 'अंक प्रविष्टि सफलतापूर्वक लॉक (Final Lock) कर दी गई है। डेटा क्लाउड पर स्वतः सिंक हो रहा है।',
     });
   };
 
@@ -552,17 +622,17 @@ export default function App() {
   /* ================= PORTAL MODE 2: STANDALONE BLOCK ADMIN / CAC PORTAL ================= */
   if (portalMode === 'admin') {
     return (
-      <div className="min-h-screen bg-[#F4F7FB] text-slate-900">
-        <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200 shadow-xs">
+      <div className="min-h-screen bg-[#F6F8FC] text-slate-900">
+        <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
           <div className="max-w-7xl mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 p-0.5 shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-white border border-teal-200 p-0.5 shrink-0">
                 <BrandLogo className="w-full h-full" />
               </div>
               <div className="leading-tight min-w-0">
                 <div className="font-extrabold text-sm sm:text-base text-slate-900 truncate flex items-center gap-2">
                   <span>ब्लॉक एडमिन / संकुल (CAC) पोर्टल</span>
-                  <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-[#E84C2B]/10 text-[#D93D1E] text-[10px] font-extrabold">
+                  <span className="hidden sm:inline-block px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-extrabold">
                     अधिकारी लॉग-इन
                   </span>
                 </div>
@@ -591,7 +661,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setPortalMode('home')}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0B1120] hover:bg-slate-800 text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
               >
                 <Home className="w-4 h-4" />
                 <span>मुख्य पृष्ठ</span>
@@ -620,19 +690,19 @@ export default function App() {
   const hasPendingSync = !state.syncMeta.isSynced;
 
   return (
-    <div className="min-h-screen flex bg-[#F4F7FB] text-slate-900 overflow-x-hidden">
+    <div className="min-h-screen flex bg-[#F6F8FC] text-slate-900 overflow-x-hidden">
       {/* Clean White Left Sidebar (Desktop) */}
       <aside className="no-print hidden lg:flex flex-col w-64 shrink-0 bg-white border-r border-slate-200/80 sticky top-0 h-screen">
         {/* Brand Logo */}
         <div className="h-18 px-5 flex items-center gap-3 border-b border-slate-100">
-          <div className="w-11 h-11 rounded-xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-0.5">
+          <div className="w-11 h-11 rounded-xl bg-white border border-blue-100 shadow-xs flex items-center justify-center overflow-hidden shrink-0 p-0.5">
             <BrandLogo className="w-full h-full" />
           </div>
           <div className="leading-tight">
             <div className="font-extrabold text-slate-900 text-base tracking-tight">
               स्मार्ट पाठशाला
             </div>
-            <div className="text-[11px] font-bold text-sky-600">
+            <div className="text-[11px] font-bold text-blue-700">
               परीक्षा परिणाम पोर्टल
             </div>
           </div>
@@ -650,24 +720,24 @@ export default function App() {
                 onClick={() => setActiveTab(item.id)}
                 className={`relative w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
                   isActive
-                    ? 'bg-sky-50 text-sky-700'
+                    ? 'bg-blue-50 text-blue-800'
                     : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                 }`}
               >
                 {isActive && (
-                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-sky-500" />
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-blue-600" />
                 )}
                 <span className="flex items-center gap-3 min-w-0">
                   <Icon
                     className={`w-5 h-5 shrink-0 ${
-                      isActive ? 'text-sky-600' : 'text-slate-400'
+                      isActive ? 'text-blue-700' : 'text-slate-400'
                     }`}
                   />
                   <span className="truncate">{item.label}</span>
                 </span>
                 <ChevronRight
                   className={`w-4 h-4 shrink-0 transition ${
-                    isActive ? 'text-sky-500 opacity-100' : 'text-slate-300 opacity-60'
+                    isActive ? 'text-blue-600 opacity-100' : 'text-slate-300 opacity-60'
                   }`}
                 />
               </button>
@@ -683,8 +753,8 @@ export default function App() {
               {formatSyncTimestamp(state.syncMeta.lastSyncedAt)}
             </div>
           </div>
-          <div className="p-2.5 rounded-xl bg-gradient-to-r from-sky-50 to-amber-50 border border-sky-100/80">
-            <div className="text-[10px] font-bold text-slate-500">संकुल / विकासखंड</div>
+          <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100">
+            <div className="text-[10px] font-bold text-blue-700">संकुल / विकासखंड</div>
             <div className="text-xs font-extrabold text-slate-800 truncate mt-0.5">
               {state.school.cluster} • {state.school.block}
             </div>
@@ -692,7 +762,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleSwitchSchool}
-            className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-sky-50 hover:text-sky-700 text-slate-700 border border-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+            className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 hover:text-blue-800 text-slate-700 border border-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             <ArrowLeftRight className="w-3.5 h-3.5" />
             अन्य शाला खोलें (Switch School)
@@ -700,7 +770,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setPortalMode('home')}
-            className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-[#0B1120] hover:bg-slate-800 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+            className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             <Home className="w-3.5 h-3.5" />
             मुख्य पृष्ठ (स्कूल / एडमिन)
@@ -936,7 +1006,9 @@ export default function App() {
               students={state.students}
               marks={state.marks}
               settings={state.settings}
+              marksWindowConfig={marksWindowConfig}
               onUpdateMark={handleUpdateMark}
+              onLockExam={handleLockSchoolExam}
             />
           )}
 
