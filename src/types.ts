@@ -4,13 +4,16 @@ export type ExamType = 'quarterly' | 'halfYearly' | 'annual';
 
 export type GradeCode = 'A+' | 'A' | 'B+' | 'B' | 'C+' | 'C' | 'D' | 'E' | '-';
 
+export type SchoolLevel = 'primary' | 'middle' | 'composite';
+
 export interface SchoolProfile {
   district: string;       // जिला (Default: बेमेतरा)
   block: string;          // विकासखंड (Default: साजा)
   cluster: string;        // संकुल (Default: मोहतरा)
   schoolName: string;     // स्कूल का नाम
-  session: string;        // शैक्षणिक सत्र (e.g. 2025-26)
-  udiseCode?: string;     // यूडाइस कोड (वैकल्पिक)
+  schoolLevel?: SchoolLevel; // प्राथमिक (1-5) | पूर्व माध्यमिक (6-8) | एकीकृत/मर्ज (1-8)
+  session: string;        // शैक्षणिक सत्र (e.g. 2026-27)
+  udiseCode?: string;     // यूडाइस कोड (11 अंक)
   setupCompleted: boolean;
 }
 

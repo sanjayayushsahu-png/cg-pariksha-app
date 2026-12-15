@@ -18,6 +18,8 @@ import {
   getExamLabel,
   getGradeBadgeClass,
   GRADE_SCALE,
+  MIDDLE_CLASS_LIST,
+  PRIMARY_CLASS_LIST,
   sortStudents,
 } from '../utils/academic';
 import { DEFAULT_SETTINGS } from '../utils/storage';
@@ -60,8 +62,14 @@ import {
 } from 'lucide-react';
 
 type AdminExamFilter = ExamType | 'consolidated';
+type ReportSection = 'primary' | 'middle';
+type ReportSectionFilter = 'both' | 'primary' | 'middle';
 
 interface SchoolGradationRow {
+  rowKey: string;
+  section: ReportSection;
+  sectionLabel: string;
+  isMergedSchool: boolean;
   record: CloudSchoolRecord;
   studentCount: number;
   boysCount: number;
@@ -102,6 +110,7 @@ export const AdminDashboard: React.FC = () => {
 
   // Filters
   const [selectedSession, setSelectedSession] = useState<string>('all');
+  const [selectedSectionFilter, setSelectedSectionFilter] = useState<ReportSectionFilter>('both');
   const [selectedCluster, setSelectedCluster] = useState<string>('all');
   const [selectedSchoolUdise, setSelectedSchoolUdise] = useState<string>('all');
   const [selectedClass, setSelectedClass] = useState<ClassNum | 'all'>('all');
@@ -125,6 +134,7 @@ export const AdminDashboard: React.FC = () => {
 
   // Read-only school detailed viewer modal
   const [viewingRecord, setViewingRecord] = useState<CloudSchoolRecord | null>(null);
+  const [viewingSection, setViewingSection] = useState<ReportSection | 'all'>('all');
   const [viewClassFilter, setViewClassFilter] = useState<ClassNum | 'all'>('all');
 
   // Change own password state
@@ -367,48 +377,64 @@ export const AdminDashboard: React.FC = () => {
       ...(record.settings_data ?? {}),
     };
 
-    const rows = allStudents.map((stu, idx) => {
-      const cRes = computeStudentConsolidatedResult(stu, marks, settings);
-      return {
-        'क्र.': idx + 1,
-        'कक्षा': getClassLabel(stu.classNum),
-        'रोल नं.': stu.rollNo || '-',
-        'विद्यार्थी का नाम': stu.name,
-        'लिंग': stu.gender === 'girl' ? 'बालिका' : 'बालक',
-        'पिता का नाम': stu.fatherName,
-        'जन्म तिथि': stu.dob,
-        'त्रैमासिक योग': cRes.quarterly.hasAnyMark
-          ? `${cRes.quarterly.grandTotal}/${cRes.quarterly.maxGrandTotal}`
-          : '-',
-        'त्रैमासिक ग्रेड': cRes.quarterly.grade,
-        'अर्धवार्षिक योग': cRes.halfYearly.hasAnyMark
-          ? `${cRes.halfYearly.grandTotal}/${cRes.halfYearly.maxGrandTotal}`
-          : '-',
-        'अर्धवार्षिक ग्रेड': cRes.halfYearly.grade,
-        'वार्षिक योग': cRes.annual.hasAnyMark
-          ? `${cRes.annual.grandTotal}/${cRes.annual.maxGrandTotal}`
-          : '-',
-        'वार्षिक ग्रेड': cRes.annual.grade,
-        'समेकित योग (25+25+50)': cRes.hasAnyMark
-          ? `${cRes.consolidatedTotal}/${cRes.consolidatedMax}`
-          : '-',
-        'समेकित %':
-          cRes.consolidatedPercentage !== null
-            ? Number(cRes.consolidatedPercentage.toFixed(2))
+    const mapRows = (list: typeof allStudents) =>
+      list.map((stu, idx) => {
+        const cRes = computeStudentConsolidatedResult(stu, marks, settings);
+        return {
+          'क्र.': idx + 1,
+          'स्तर': stu.classNum <= 5 ? 'प्राथमिक (1–5)' : 'पूर्व माध्यमिक (6–8)',
+          'कक्षा': getClassLabel(stu.classNum),
+          'रोल नं.': stu.rollNo || '-',
+          'Student PEN': stu.pen || '-',
+          'विद्यार्थी का नाम': stu.name,
+          'लिंग': stu.gender === 'girl' ? 'बालिका' : 'बालक',
+          'पिता का नाम': stu.fatherName,
+          'जन्म तिथि': stu.dob || '-',
+          'त्रैमासिक योग': cRes.quarterly.hasAnyMark
+            ? `${cRes.quarterly.grandTotal}/${cRes.quarterly.maxGrandTotal}`
             : '-',
-        'समग्र ग्रेड': cRes.consolidatedGrade,
-      };
-    });
+          'त्रैमासिक ग्रेड': cRes.quarterly.grade,
+          'अर्धवार्षिक योग': cRes.halfYearly.hasAnyMark
+            ? `${cRes.halfYearly.grandTotal}/${cRes.halfYearly.maxGrandTotal}`
+            : '-',
+          'अर्धवार्षिक ग्रेड': cRes.halfYearly.grade,
+          'वार्षिक योग': cRes.annual.hasAnyMark
+            ? `${cRes.annual.grandTotal}/${cRes.annual.maxGrandTotal}`
+            : '-',
+          'वार्षिक ग्रेड': cRes.annual.grade,
+          'समेकित योग (25+25+50)': cRes.hasAnyMark
+            ? `${cRes.consolidatedTotal}/${cRes.consolidatedMax}`
+            : '-',
+          'समेकित %':
+            cRes.consolidatedPercentage !== null
+              ? Number(cRes.consolidatedPercentage.toFixed(2))
+              : '-',
+          'समग्र ग्रेड': cRes.consolidatedGrade,
+        };
+      });
 
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const primaryList = allStudents.filter((s) => s.classNum <= 5);
+    const middleList = allStudents.filter((s) => s.classNum >= 6);
+
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'विद्यालय_संपूर्ण_डेटा');
+    if (primaryList.length > 0) {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(mapRows(primaryList)), 'प्राथमिक_कक्षा_1_से_5');
+    }
+    if (middleList.length > 0) {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(mapRows(middleList)), 'पूर्व_माध्यमिक_6_से_8');
+    }
+    if (primaryList.length === 0 && middleList.length === 0) {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([]), 'विद्यालय_डेटा');
+    }
+
     const safeName = (record.school_name || record.udise_code).replace(/[\\/:*?"<>|]/g, '_');
     XLSX.writeFile(wb, `${safeName}_${record.academic_session}_रिपोर्ट.xlsx`);
   };
 
   const handleDownloadCloudBackup = () => {
-    const scopeRecords = gradationRows.map((r) => r.record);
+    const scopeRecords = Array.from(
+      new Map(gradationRows.map((r) => [r.record.id, r.record])).values()
+    );
     if (scopeRecords.length === 0) return;
     const backupPayload = {
       version: 1,
@@ -529,20 +555,25 @@ export const AdminDashboard: React.FC = () => {
     );
   }, [sessionFilteredRecords, selectedCluster, isCAC]);
 
-  // Compute gradation per synced school applying role, session, cluster, school, class, exam filters
-  const gradationRows = useMemo<SchoolGradationRow[]>(() => {
+  // Compute gradation per synced school split cleanly into Primary (1-5) & Middle (6-8) sections!
+  // Merged schools (1-8) automatically produce TWO distinct section reports (Primary 1-5 + Middle 6-8).
+  const allSectionGradationRows = useMemo<SchoolGradationRow[]>(() => {
     const filteredRecords = sessionFilteredRecords.filter((r) => {
       if (!isCAC && selectedCluster !== 'all' && r.cluster !== selectedCluster) return false;
       if (selectedSchoolUdise !== 'all' && r.udise_code !== selectedSchoolUdise) return false;
       return true;
     });
 
-    return filteredRecords.map((record) => {
-      const allStudents = Array.isArray(record.students_data) ? record.students_data : [];
+    const buildSectionRow = (
+      record: CloudSchoolRecord,
+      section: ReportSection,
+      sectionStudents: CloudSchoolRecord['students_data'],
+      isMergedSchool: boolean
+    ): SchoolGradationRow => {
       const students =
         selectedClass === 'all'
-          ? allStudents
-          : allStudents.filter((s) => s.classNum === selectedClass);
+          ? sectionStudents
+          : sectionStudents.filter((s) => s.classNum === selectedClass);
       const marks = record.marks_data ?? {};
       const settings: AppSettings = {
         ...DEFAULT_SETTINGS,
@@ -574,6 +605,10 @@ export const AdminDashboard: React.FC = () => {
       }
 
       return {
+        rowKey: `${record.id}_${section}`,
+        section,
+        sectionLabel: section === 'primary' ? 'प्राथमिक (1–5)' : 'पूर्व माध्यमिक (6–8)',
+        isMergedSchool,
         record,
         studentCount: students.length,
         boysCount,
@@ -582,7 +617,35 @@ export const AdminDashboard: React.FC = () => {
         passedCount,
         grades,
       };
-    });
+    };
+
+    const out: SchoolGradationRow[] = [];
+
+    for (const record of filteredRecords) {
+      const allStudents = Array.isArray(record.students_data) ? record.students_data : [];
+      const primaryStudents = allStudents.filter((s) => s.classNum <= 5);
+      const middleStudents = allStudents.filter((s) => s.classNum >= 6);
+      const isMerged = primaryStudents.length > 0 && middleStudents.length > 0;
+
+      if (isMerged) {
+        out.push(buildSectionRow(record, 'primary', primaryStudents, true));
+        out.push(buildSectionRow(record, 'middle', middleStudents, true));
+      } else if (primaryStudents.length > 0) {
+        out.push(buildSectionRow(record, 'primary', primaryStudents, false));
+      } else if (middleStudents.length > 0) {
+        out.push(buildSectionRow(record, 'middle', middleStudents, false));
+      } else {
+        // 0-student newly registered school: infer section from school name
+        const isMiddleName =
+          record.school_name.includes('पूर्व माध्यमिक') ||
+          (record.school_name.includes('माध्यमिक') && !record.school_name.includes('प्राथमिक'));
+        out.push(
+          buildSectionRow(record, isMiddleName ? 'middle' : 'primary', [], false)
+        );
+      }
+    }
+
+    return out;
   }, [
     sessionFilteredRecords,
     isCAC,
@@ -591,6 +654,26 @@ export const AdminDashboard: React.FC = () => {
     selectedClass,
     selectedExam,
   ]);
+
+  const gradationRows = useMemo(() => {
+    return allSectionGradationRows.filter((row) => {
+      if (selectedSectionFilter !== 'both' && row.section !== selectedSectionFilter) {
+        return false;
+      }
+      if (selectedClass !== 'all') {
+        const classIsPrimary = selectedClass <= 5;
+        if (classIsPrimary && row.section !== 'primary') return false;
+        if (!classIsPrimary && row.section !== 'middle') return false;
+      }
+      return true;
+    });
+  }, [allSectionGradationRows, selectedSectionFilter, selectedClass]);
+
+  const visibleClassOptions = useMemo(() => {
+    if (selectedSectionFilter === 'primary') return PRIMARY_CLASS_LIST;
+    if (selectedSectionFilter === 'middle') return MIDDLE_CLASS_LIST;
+    return CLASS_LIST;
+  }, [selectedSectionFilter]);
 
   const totals = useMemo(() => {
     const grades: Record<string, number> = {};
@@ -616,7 +699,10 @@ export const AdminDashboard: React.FC = () => {
     const passPct =
       totalEvaluated > 0 ? ((totalPassed / totalEvaluated) * 100).toFixed(1) : '0.0';
 
+    const uniqueSchoolCount = new Set(gradationRows.map((r) => r.record.id)).size;
+
     return {
+      uniqueSchoolCount,
       totalStudents,
       totalBoys,
       totalGirls,
@@ -628,76 +714,120 @@ export const AdminDashboard: React.FC = () => {
   }, [gradationRows]);
 
   const handleExportExcel = () => {
-    if (gradationRows.length === 0) return;
+    if (allSectionGradationRows.length === 0) return;
 
     const examLabel =
       selectedExam === 'consolidated'
         ? 'समेकित (25+25+50)'
         : getExamLabel(selectedExam);
     const classLabel =
-      selectedClass === 'all' ? 'सभी कक्षाएं (1-8)' : getClassLabel(selectedClass);
+      selectedClass === 'all' ? 'सभी कक्षाएं' : getClassLabel(selectedClass);
 
-    const schoolSheetRows = gradationRows.map((row, idx) => {
-      const out: Record<string, string | number> = {
-        'क्र.': idx + 1,
-        'जिला': row.record.district,
-        'विकासखंड': row.record.block,
-        'संकुल': row.record.cluster,
-        'स्कूल का नाम': row.record.school_name,
-        'UDISE कोड': row.record.udise_code,
-        'सत्र': row.record.academic_session,
+    const buildSheetForSection = (
+      rowsList: SchoolGradationRow[],
+      sectionTitle: string
+    ) => {
+      const sheetRows = rowsList.map((row, idx) => {
+        const out: Record<string, string | number> = {
+          'क्र.': idx + 1,
+          'जिला': row.record.district,
+          'विकासखंड': row.record.block,
+          'संकुल': row.record.cluster,
+          'स्कूल का नाम': row.record.school_name,
+          'रिपोर्ट स्तर': row.sectionLabel + (row.isMergedSchool ? ' (मर्ज शाला)' : ''),
+          'UDISE कोड': row.record.udise_code,
+          'सत्र': row.record.academic_session,
+          'कक्षा फ़िल्टर': classLabel,
+          'परीक्षा': examLabel,
+          'कुल छात्र': row.studentCount,
+          'बालक': row.boysCount,
+          'बालिका': row.girlsCount,
+          'मूल्यांकित': row.evaluatedCount,
+        };
+        GRADE_SCALE.forEach((g) => {
+          out[`ग्रेड ${g.grade}`] = row.grades[g.grade] || 0;
+        });
+        out['उत्तीर्ण (A+ से D)'] = row.passedCount;
+        out['उत्तीर्ण %'] =
+          row.evaluatedCount > 0
+            ? Number(((row.passedCount / row.evaluatedCount) * 100).toFixed(2))
+            : 0;
+        out['अंतिम सिंक'] = formatSyncTimestamp(row.record.updated_at);
+        return out;
+      });
+
+      // Compute section grand totals
+      const secGrades: Record<string, number> = {};
+      GRADE_SCALE.forEach((g) => (secGrades[g.grade] = 0));
+      let sStu = 0,
+        sBoys = 0,
+        sGirls = 0,
+        sEval = 0,
+        sPass = 0;
+      rowsList.forEach((r) => {
+        sStu += r.studentCount;
+        sBoys += r.boysCount;
+        sGirls += r.girlsCount;
+        sEval += r.evaluatedCount;
+        sPass += r.passedCount;
+        GRADE_SCALE.forEach((g) => (secGrades[g.grade] += r.grades[g.grade] || 0));
+      });
+
+      const totalRow: Record<string, string | number> = {
+        'क्र.': '',
+        'जिला': '',
+        'विकासखंड': `${sectionTitle} महायोग`,
+        'संकुल': isCAC ? currentUser?.cluster || '' : `${clusterOptions.length} संकुल`,
+        'स्कूल का नाम': `${rowsList.length} शाला खंड`,
+        'रिपोर्ट स्तर': sectionTitle,
+        'UDISE कोड': '',
+        'सत्र': selectedSession === 'all' ? 'सभी सत्र' : selectedSession,
         'कक्षा फ़िल्टर': classLabel,
         'परीक्षा': examLabel,
-        'कुल छात्र': row.studentCount,
-        'बालक': row.boysCount,
-        'बालिका': row.girlsCount,
-        'मूल्यांकित': row.evaluatedCount,
+        'कुल छात्र': sStu,
+        'बालक': sBoys,
+        'बालिका': sGirls,
+        'मूल्यांकित': sEval,
       };
       GRADE_SCALE.forEach((g) => {
-        out[`ग्रेड ${g.grade}`] = row.grades[g.grade] || 0;
+        totalRow[`ग्रेड ${g.grade}`] = secGrades[g.grade] || 0;
       });
-      out['उत्तीर्ण (A+ से D)'] = row.passedCount;
-      out['उत्तीर्ण %'] =
-        row.evaluatedCount > 0
-          ? Number(((row.passedCount / row.evaluatedCount) * 100).toFixed(2))
-          : 0;
-      out['अंतिम सिंक'] = formatSyncTimestamp(row.record.updated_at);
-      return out;
-    });
+      totalRow['उत्तीर्ण (A+ से D)'] = sPass;
+      totalRow['उत्तीर्ण %'] =
+        sEval > 0 ? Number(((sPass / sEval) * 100).toFixed(2)) : 0;
+      totalRow['अंतिम सिंक'] = '';
+      sheetRows.push(totalRow);
 
-    const totalRow: Record<string, string | number> = {
-      'क्र.': '',
-      'जिला': '',
-      'विकासखंड': isCAC ? `संकुल महायोग (${currentUser?.cluster})` : 'विकासखंड महायोग',
-      'संकुल': isCAC ? currentUser?.cluster || '' : `${clusterOptions.length} संकुल`,
-      'स्कूल का नाम': `${gradationRows.length} स्कूल`,
-      'UDISE कोड': '',
-      'सत्र': selectedSession === 'all' ? 'सभी सत्र' : selectedSession,
-      'कक्षा फ़िल्टर': classLabel,
-      'परीक्षा': examLabel,
-      'कुल छात्र': totals.totalStudents,
-      'बालक': totals.totalBoys,
-      'बालिका': totals.totalGirls,
-      'मूल्यांकित': totals.totalEvaluated,
+      return XLSX.utils.json_to_sheet(sheetRows);
     };
-    GRADE_SCALE.forEach((g) => {
-      totalRow[`ग्रेड ${g.grade}`] = totals.grades[g.grade] || 0;
-    });
-    totalRow['उत्तीर्ण (A+ से D)'] = totals.totalPassed;
-    totalRow['उत्तीर्ण %'] = Number(totals.passPct);
-    totalRow['अंतिम सिंक'] = '';
-    schoolSheetRows.push(totalRow);
+
+    const primaryRows = allSectionGradationRows.filter((r) => r.section === 'primary');
+    const middleRows = allSectionGradationRows.filter((r) => r.section === 'middle');
 
     const wb = XLSX.utils.book_new();
-    const wsSchools = XLSX.utils.json_to_sheet(schoolSheetRows);
-    XLSX.utils.book_append_sheet(wb, wsSchools, 'स्कूल_वार_ग्रेडेशन');
+    // Always generate TWO separate sheets: Primary (1-5) and Middle (6-8)!
+    if (selectedSectionFilter !== 'middle') {
+      XLSX.utils.book_append_sheet(
+        wb,
+        buildSheetForSection(primaryRows, 'प्राथमिक (कक्षा 1 से 5)'),
+        'प्राथमिक_1_से_5_रिपोर्ट'
+      );
+    }
+    if (selectedSectionFilter !== 'primary') {
+      XLSX.utils.book_append_sheet(
+        wb,
+        buildSheetForSection(middleRows, 'पूर्व माध्यमिक (कक्षा 6 से 8)'),
+        'पूर्व_माध्यमिक_6_से_8'
+      );
+    }
 
-    // For Block Admin, also include Sheet 2: Cluster-wise Summary
+    // For Block Admin, also include Sheet 3: Cluster-wise Primary + Middle Summary
     if (isBlockAdmin) {
       const clusterMap = new Map<
         string,
         {
-          schools: number;
+          primarySchools: number;
+          middleSchools: number;
           students: number;
           evaluated: number;
           passed: number;
@@ -710,7 +840,8 @@ export const AdminDashboard: React.FC = () => {
           const gInit: Record<string, number> = {};
           GRADE_SCALE.forEach((g) => (gInit[g.grade] = 0));
           clusterMap.set(cName, {
-            schools: 0,
+            primarySchools: 0,
+            middleSchools: 0,
             students: 0,
             evaluated: 0,
             passed: 0,
@@ -718,7 +849,8 @@ export const AdminDashboard: React.FC = () => {
           });
         }
         const entry = clusterMap.get(cName)!;
-        entry.schools += 1;
+        if (row.section === 'primary') entry.primarySchools += 1;
+        else entry.middleSchools += 1;
         entry.students += row.studentCount;
         entry.evaluated += row.evaluatedCount;
         entry.passed += row.passedCount;
@@ -731,7 +863,8 @@ export const AdminDashboard: React.FC = () => {
         const out: Record<string, string | number> = {
           'क्र.': idx + 1,
           'संकुल का नाम': cluster,
-          'सिंक किए गए स्कूल': st.schools,
+          'प्राथमिक खंड (1-5)': st.primarySchools,
+          'पूर्व मा. खंड (6-8)': st.middleSchools,
           'कुल विद्यार्थी': st.students,
           'मूल्यांकित': st.evaluated,
         };
@@ -749,8 +882,8 @@ export const AdminDashboard: React.FC = () => {
 
     const dateStr = new Date().toISOString().slice(0, 10);
     const fileName = isCAC
-      ? `संकुल_${currentUser?.cluster || 'CAC'}_ग्रेडेशन_रिपोर्ट_${dateStr}.xlsx`
-      : `विकासखंड_समेकित_ग्रेडेशन_रिपोर्ट_${dateStr}.xlsx`;
+      ? `संकुल_${currentUser?.cluster || 'CAC'}_प्राथमिक_एवं_पूर्व_माध्यमिक_रिपोर्ट_${dateStr}.xlsx`
+      : `विकासखंड_प्राथमिक_एवं_पूर्व_माध्यमिक_ग्रेडेशन_${dateStr}.xlsx`;
     XLSX.writeFile(wb, fileName);
   };
 
@@ -1084,6 +1217,58 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
+            {/* Primary (1-5) vs Middle (6-8) Dedicated Section Report Switcher */}
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <span className="text-xs font-extrabold text-slate-600">रिपोर्ट खंड चुनें:</span>
+              <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSectionFilter('both');
+                    setSelectedClass('all');
+                  }}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                    selectedSectionFilter === 'both'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  दोनों अलग-अलग (1–5 व 6–8)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSectionFilter('primary');
+                    setSelectedClass('all');
+                  }}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                    selectedSectionFilter === 'primary'
+                      ? 'bg-sky-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  प्राथमिक (कक्षा 1 से 5)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSectionFilter('middle');
+                    setSelectedClass('all');
+                  }}
+                  className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-extrabold cursor-pointer transition ${
+                    selectedSectionFilter === 'middle'
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  पूर्व माध्यमिक (कक्षा 6 से 8)
+                </button>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                (मर्ज 1–8 शाला की 2 अलग रिपोर्ट व Excel शीट स्वतः बनती हैं)
+              </span>
+            </div>
+
             {/* Filters */}
             <div
               className={`grid grid-cols-1 sm:grid-cols-2 ${
@@ -1165,8 +1350,14 @@ export const AdminDashboard: React.FC = () => {
                   }
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-800 bg-white"
                 >
-                  <option value="all">सभी कक्षाएं (1 से 8)</option>
-                  {CLASS_LIST.map((cls) => (
+                  <option value="all">
+                    {selectedSectionFilter === 'primary'
+                      ? 'सभी प्राथमिक कक्षाएं (1 से 5)'
+                      : selectedSectionFilter === 'middle'
+                        ? 'सभी पूर्व मा. कक्षाएं (6 से 8)'
+                        : 'सभी कक्षाएं (1 से 8)'}
+                  </option>
+                  {visibleClassOptions.map((cls) => (
                     <option key={cls} value={cls}>
                       {getClassLabel(cls)}
                     </option>
@@ -1206,10 +1397,15 @@ export const AdminDashboard: React.FC = () => {
             <div className="p-4 rounded-2xl bg-[#DFF0FE] border border-sky-200/70">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
                 <Building2 className="w-4 h-4 text-sky-600" />
-                सिंक किए गए स्कूल
+                सिंक किए गए स्कूल / खंड
               </div>
-              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
-                {gradationRows.length}
+              <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2 flex items-baseline gap-1.5 flex-wrap">
+                <span>{totals.uniqueSchoolCount}</span>
+                {gradationRows.length !== totals.uniqueSchoolCount && (
+                  <span className="text-xs font-bold text-sky-700">
+                    ({gradationRows.length} रिपोर्ट खंड)
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1282,7 +1478,7 @@ export const AdminDashboard: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {gradationRows.map((row, idx) => (
-                      <tr key={row.record.id} className="hover:bg-sky-50/40">
+                      <tr key={row.rowKey} className="hover:bg-sky-50/40">
                         <td className="px-2 py-2.5 font-mono text-slate-500">{idx + 1}</td>
                         <td className="px-2.5 py-2.5 text-left font-bold text-slate-700">
                           {row.record.cluster}
@@ -1290,13 +1486,23 @@ export const AdminDashboard: React.FC = () => {
                         <td className="px-2.5 py-2.5 text-left">
                           <div className="font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
                             <span>{row.record.school_name}</span>
-                            {row.studentCount === 0 ? (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
+                                row.section === 'primary'
+                                  ? 'bg-sky-100 text-sky-800'
+                                  : 'bg-purple-100 text-purple-800'
+                              }`}
+                            >
+                              {row.sectionLabel}
+                            </span>
+                            {row.isMergedSchool && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-bold border border-indigo-200">
+                                मर्ज शाला
+                              </span>
+                            )}
+                            {row.studentCount === 0 && (
                               <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
                                 एंट्री शेष
-                              </span>
-                            ) : (
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                                सिंक ✓
                               </span>
                             )}
                           </div>
@@ -1325,6 +1531,7 @@ export const AdminDashboard: React.FC = () => {
                               type="button"
                               onClick={() => {
                                 setViewingRecord(row.record);
+                                setViewingSection(row.section);
                                 setViewClassFilter('all');
                               }}
                               className="px-2 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
@@ -1358,7 +1565,7 @@ export const AdminDashboard: React.FC = () => {
                     {/* Grand Total Row */}
                     <tr className="bg-slate-100 font-extrabold text-slate-900 border-t-2 border-slate-300">
                       <td colSpan={3} className="px-3 py-3 text-left">
-                        महायोग ({gradationRows.length} स्कूल)
+                        महायोग ({gradationRows.length} शाला खंड)
                       </td>
                       <td className="px-2 py-3">{totals.totalStudents}</td>
                       <td className="px-2 py-3">{totals.totalBoys}</td>
@@ -1879,7 +2086,11 @@ export const AdminDashboard: React.FC = () => {
                     {viewingRecord.school_name}
                   </h3>
                   <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold">
-                    केवल देखने हेतु (Read-Only)
+                    {viewingSection === 'primary'
+                      ? 'प्राथमिक खंड (कक्षा 1–5) • Read-Only'
+                      : viewingSection === 'middle'
+                        ? 'पूर्व माध्यमिक खंड (कक्षा 6–8) • Read-Only'
+                        : 'केवल देखने हेतु (Read-Only)'}
                   </span>
                 </div>
                 <p className="text-xs text-sky-100 mt-0.5">
@@ -1906,8 +2117,19 @@ export const AdminDashboard: React.FC = () => {
                 }
                 className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-bold text-slate-800"
               >
-                <option value="all">सभी कक्षाएं ({viewingRecord.students_data?.length ?? 0} छात्र)</option>
-                {CLASS_LIST.map((cls) => (
+                <option value="all">
+                  {viewingSection === 'primary'
+                    ? `प्राथमिक कक्षाएं 1–5 (${(viewingRecord.students_data ?? []).filter((s) => s.classNum <= 5).length} छात्र)`
+                    : viewingSection === 'middle'
+                      ? `पूर्व मा. कक्षाएं 6–8 (${(viewingRecord.students_data ?? []).filter((s) => s.classNum >= 6).length} छात्र)`
+                      : `सभी कक्षाएं (${viewingRecord.students_data?.length ?? 0} छात्र)`}
+                </option>
+                {(viewingSection === 'primary'
+                  ? PRIMARY_CLASS_LIST
+                  : viewingSection === 'middle'
+                    ? MIDDLE_CLASS_LIST
+                    : CLASS_LIST
+                ).map((cls) => (
                   <option key={cls} value={cls}>
                     {getClassLabel(cls)} (
                     {(viewingRecord.students_data ?? []).filter((s) => s.classNum === cls).length})
@@ -1942,9 +2164,11 @@ export const AdminDashboard: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {sortStudents(
-                    (viewingRecord.students_data ?? []).filter(
-                      (s) => viewClassFilter === 'all' || s.classNum === viewClassFilter
-                    ),
+                    (viewingRecord.students_data ?? []).filter((s) => {
+                      if (viewingSection === 'primary' && s.classNum > 5) return false;
+                      if (viewingSection === 'middle' && s.classNum < 6) return false;
+                      return viewClassFilter === 'all' || s.classNum === viewClassFilter;
+                    }),
                     'roll'
                   ).map((stu, idx) => {
                     const marks = viewingRecord.marks_data ?? {};

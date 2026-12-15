@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AppSettings,
   ClassNum,
@@ -9,15 +9,16 @@ import {
   Student,
 } from '../types';
 import {
-  CLASS_LIST,
   computeStudentConsolidatedResult,
   computeStudentExamResult,
   EXAM_TYPES,
   formatPercent,
+  getClassesForSchool,
   getClassLabel,
   getExamLabel,
   getGradeBadgeClass,
   getMaxMarksRule,
+  getSectionLabelForClass,
   getSubjectsForClass,
   GRADE_SCALE,
   sortStudents,
@@ -40,15 +41,26 @@ export const GoshwaraReport: React.FC<GoshwaraReportProps> = ({
   marks,
   settings,
 }) => {
+  const allowedClasses = useMemo(
+    () => getClassesForSchool(school, students),
+    [school, students]
+  );
+
   const initialClass = useMemo<ClassNum>(() => {
-    const firstWithStudents = CLASS_LIST.find((c) =>
+    const firstWithStudents = allowedClasses.find((c) =>
       students.some((s) => s.classNum === c)
     );
-    return firstWithStudents ?? 1;
-  }, []);
+    return firstWithStudents ?? allowedClasses[0] ?? 1;
+  }, [allowedClasses]);
 
   const [selectedClass, setSelectedClass] = useState<ClassNum>(initialClass);
   const [selectedExam, setSelectedExam] = useState<GoshwaraExamOption>('consolidated');
+
+  useEffect(() => {
+    if (!allowedClasses.includes(selectedClass)) {
+      setSelectedClass(allowedClasses[0] ?? 1);
+    }
+  }, [allowedClasses, selectedClass]);
 
   const classStudents = useMemo(
     () =>
@@ -208,9 +220,9 @@ export const GoshwaraReport: React.FC<GoshwaraReportProps> = ({
             onChange={(e) => setSelectedClass(Number(e.target.value) as ClassNum)}
             className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
           >
-            {CLASS_LIST.map((cls) => (
+            {allowedClasses.map((cls) => (
               <option key={cls} value={cls}>
-                {getClassLabel(cls)} ({students.filter((s) => s.classNum === cls).length} छात्र)
+                {getClassLabel(cls)} — {cls <= 5 ? 'प्राथमिक' : 'पूर्व माध्यमिक'} ({students.filter((s) => s.classNum === cls).length} छात्र)
               </option>
             ))}
           </select>
@@ -254,6 +266,7 @@ export const GoshwaraReport: React.FC<GoshwaraReportProps> = ({
               परीक्षाफल पत्रक (गोश्वारा) — {examTitle} (सत्र {school.session})
             </div>
             <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs font-bold text-slate-800">
+              <span>स्तर: {getSectionLabelForClass(selectedClass)}</span>
               <span>कक्षा: {getClassLabel(selectedClass)}</span>
               <span>कुल विद्यार्थी: {classStudents.length}</span>
               {selectedExam === 'consolidated' ? (

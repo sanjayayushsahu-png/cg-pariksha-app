@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { SchoolProfile } from '../types';
+import { SchoolLevel, SchoolProfile } from '../types';
 import { ClusterSelect } from './ClusterSelect';
 import { BrandLogo } from './BrandLogo';
 import { ClusterSchoolOption, fetchSchoolsByCluster } from '../utils/cloudSync';
+import { SCHOOL_LEVEL_OPTIONS } from '../utils/academic';
 import {
   GraduationCap,
   MapPin,
@@ -30,6 +31,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [lockLocation, setLockLocation] = useState(true);
   const [cluster, setCluster] = useState(initialSchool.cluster || 'मोहतरा');
   const [schoolName, setSchoolName] = useState(initialSchool.schoolName || '');
+  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(
+    initialSchool.schoolLevel || 'primary'
+  );
   const [udiseCode, setUdiseCode] = useState(initialSchool.udiseCode || '');
   const [session, setSession] = useState(initialSchool.session || '2026-27');
   const [loadDemo, setLoadDemo] = useState(false);
@@ -63,6 +67,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
         block: block.trim(),
         cluster: cluster.trim(),
         schoolName: schoolName.trim(),
+        schoolLevel,
         session: session.trim() || '2026-27',
         udiseCode: udiseCode.trim(),
         setupCompleted: true,
@@ -243,6 +248,29 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 className="w-full min-h-[46px] pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
                 required
               />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-bold text-slate-700 mb-1.5">
+              शाला स्तर (School Level) <span className="text-rose-500">*</span>
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {SCHOOL_LEVEL_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSchoolLevel(opt.id)}
+                  className={`min-h-[46px] px-3 py-2 rounded-xl border-2 text-left transition cursor-pointer ${
+                    schoolLevel === opt.id
+                      ? 'border-sky-600 bg-sky-50 text-sky-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">{opt.shortLabel}</div>
+                  <div className="text-[10px] text-slate-500 mt-0.5">{opt.classesLabel}</div>
+                </button>
+              ))}
             </div>
           </div>
 

@@ -4,14 +4,15 @@ import {
   ClassNum,
   ExamType,
   MarksStore,
+  SchoolProfile,
   Student,
 } from '../types';
 import {
   calculateGrade,
-  CLASS_LIST,
   computeStudentExamResult,
   EXAM_TYPES,
   formatPercent,
+  getClassesForSchool,
   getClassLabel,
   getExamLabel,
   getGradeBadgeClass,
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 
 interface MarksEntryProps {
+  school: SchoolProfile;
   students: Student[];
   marks: MarksStore;
   settings: AppSettings;
@@ -48,19 +50,31 @@ interface MarksEntryProps {
 type EntryMode = 'student' | 'subject' | 'grid';
 
 export const MarksEntry: React.FC<MarksEntryProps> = ({
+  school,
   students,
   marks,
   settings,
   onUpdateMark,
 }) => {
+  const allowedClasses = useMemo(
+    () => getClassesForSchool(school, students),
+    [school, students]
+  );
+
   const initialClass = useMemo<ClassNum>(() => {
-    const firstWithStudents = CLASS_LIST.find((c) =>
+    const firstWithStudents = allowedClasses.find((c) =>
       students.some((s) => s.classNum === c)
     );
-    return firstWithStudents ?? 1;
-  }, []);
+    return firstWithStudents ?? allowedClasses[0] ?? 1;
+  }, [allowedClasses]);
 
   const [selectedClass, setSelectedClass] = useState<ClassNum>(initialClass);
+
+  useEffect(() => {
+    if (!allowedClasses.includes(selectedClass)) {
+      setSelectedClass(allowedClasses[0] ?? 1);
+    }
+  }, [allowedClasses, selectedClass]);
   const [selectedExam, setSelectedExam] = useState<ExamType>('quarterly');
   const [mode, setMode] = useState<EntryMode>('student');
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
@@ -263,7 +277,7 @@ export const MarksEntry: React.FC<MarksEntryProps> = ({
               onChange={(e) => setSelectedClass(Number(e.target.value) as ClassNum)}
               className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
-              {CLASS_LIST.map((cls) => (
+              {allowedClasses.map((cls) => (
                 <option key={cls} value={cls}>
                   {getClassLabel(cls)} ({students.filter((s) => s.classNum === cls).length} छात्र)
                 </option>

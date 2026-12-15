@@ -8,12 +8,14 @@ import {
   Student,
 } from '../types';
 import {
-  CLASS_LIST,
   computeStudentConsolidatedResult,
   computeStudentExamResult,
   EXAM_TYPES,
+  getClassesForSchool,
   getClassLabel,
+  getSchoolLevelLabel,
   GRADE_SCALE,
+  resolveSchoolLevel,
 } from '../utils/academic';
 import {
   Users,
@@ -49,8 +51,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const [chartExam, setChartExam] = useState<ExamType | 'consolidated'>('consolidated');
 
+  const schoolLevel = useMemo(
+    () => resolveSchoolLevel(school, students),
+    [school, students]
+  );
+  const schoolClasses = useMemo(
+    () => getClassesForSchool(school, students),
+    [school, students]
+  );
+
   const classStats = useMemo(() => {
-    return CLASS_LIST.map((cls) => {
+    return schoolClasses.map((cls) => {
       const list = students.filter((s) => s.classNum === cls);
       const qDone = list.filter(
         (s) => computeStudentExamResult(s, 'quarterly', marks, settings).hasAnyMark
@@ -63,7 +74,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       ).length;
       return { cls, total: list.length, qDone, hDone, aDone };
     });
-  }, [students, marks, settings]);
+  }, [schoolClasses, students, marks, settings]);
 
   const activeClassesCount = classStats.filter((c) => c.total > 0).length;
 
@@ -162,7 +173,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <p className="flex items-center gap-2">
                 <Building2 className="w-4 h-4 shrink-0 text-white/90" />
                 <span>
-                  छत्तीसगढ़ स्कूल शिक्षा विभाग {school.udiseCode ? `• UDISE: ${school.udiseCode}` : '• कक्षा 1 से 8 परीक्षा प्रणाली'}
+                  {getSchoolLevelLabel(schoolLevel)}{school.udiseCode ? ` • UDISE: ${school.udiseCode}` : ''}
                 </span>
               </p>
               <p className="flex items-center gap-2">
@@ -246,7 +257,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div className="mt-3.5 sm:mt-4 flex flex-wrap items-end justify-between gap-1.5">
             <span className="text-2xl sm:text-3xl font-extrabold text-slate-900">
               {activeClassesCount}
-              <span className="text-sm font-bold text-slate-500">/8</span>
+              <span className="text-sm font-bold text-slate-500">/{schoolClasses.length}</span>
             </span>
             <span className="text-[11px] sm:text-xs font-bold text-sky-800 group-hover:translate-x-0.5 transition flex items-center">
               गोश्वारा देखें <ChevronRight className="w-3.5 h-3.5" />
@@ -293,7 +304,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   कक्षा-वार परीक्षा प्रगति
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  कक्षा 1 से 8 — दर्ज संख्या एवं अंक प्रविष्टि स्थिति
+                  {getSchoolLevelLabel(schoolLevel)} — दर्ज संख्या एवं अंक प्रविष्टि स्थिति
                 </p>
               </div>
             </div>

@@ -5,12 +5,85 @@ import {
   GradeCode,
   MarksStore,
   MaxMarksRule,
+  SchoolLevel,
+  SchoolProfile,
   Student,
   SubjectDef,
   SubjectMark,
 } from '../types';
 
 export const CLASS_LIST: ClassNum[] = [1, 2, 3, 4, 5, 6, 7, 8];
+export const PRIMARY_CLASS_LIST: ClassNum[] = [1, 2, 3, 4, 5];
+export const MIDDLE_CLASS_LIST: ClassNum[] = [6, 7, 8];
+
+export const SCHOOL_LEVEL_OPTIONS: {
+  id: SchoolLevel;
+  label: string;
+  shortLabel: string;
+  classesLabel: string;
+}[] = [
+  {
+    id: 'primary',
+    label: 'प्राथमिक शाला (कक्षा 1 से 5)',
+    shortLabel: 'प्राथमिक (1–5)',
+    classesLabel: 'कक्षा 1 से 5',
+  },
+  {
+    id: 'middle',
+    label: 'पूर्व माध्यमिक शाला (कक्षा 6 से 8)',
+    shortLabel: 'पूर्व माध्यमिक (6–8)',
+    classesLabel: 'कक्षा 6 से 8',
+  },
+  {
+    id: 'composite',
+    label: 'एकीकृत / मर्ज शाला (कक्षा 1 से 8)',
+    shortLabel: 'एकीकृत / मर्ज (1–8)',
+    classesLabel: 'कक्षा 1 से 5 एवं 6 से 8 (दो अलग रिपोर्ट)',
+  },
+];
+
+export function getSchoolLevelLabel(level: SchoolLevel): string {
+  return SCHOOL_LEVEL_OPTIONS.find((o) => o.id === level)?.label ?? 'एकीकृत / मर्ज शाला (कक्षा 1 से 8)';
+}
+
+/**
+ * Resolves a school's effective SchoolLevel:
+ * - Uses explicit school.schoolLevel if set (while never hiding students if data spans both levels).
+ * - Otherwise auto-infers from student classes and school name.
+ */
+export function resolveSchoolLevel(
+  school: Pick<SchoolProfile, 'schoolName' | 'schoolLevel'>,
+  students: Student[] = []
+): SchoolLevel {
+  const hasPrimary = students.some((s) => s.classNum <= 5);
+  const hasMiddle = students.some((s) => s.classNum >= 6);
+  if (hasPrimary && hasMiddle) return 'composite';
+
+  if (school.schoolLevel) return school.schoolLevel;
+
+  if (hasPrimary) return 'primary';
+  if (hasMiddle) return 'middle';
+
+  const name = (school.schoolName ?? '').trim();
+  if (name.includes('एकीकृत') || name.includes('मर्ज')) return 'composite';
+  if (name.includes('प्राथमिक') && !name.includes('माध्यमिक')) return 'primary';
+  if (name.includes('पूर्व माध्यमिक') || name.includes('माध्यमिक')) return 'middle';
+  return 'composite';
+}
+
+export function getClassesForSchool(
+  school: Pick<SchoolProfile, 'schoolName' | 'schoolLevel'>,
+  students: Student[] = []
+): ClassNum[] {
+  const level = resolveSchoolLevel(school, students);
+  if (level === 'primary') return PRIMARY_CLASS_LIST;
+  if (level === 'middle') return MIDDLE_CLASS_LIST;
+  return CLASS_LIST;
+}
+
+export function getSectionLabelForClass(classNum: ClassNum): string {
+  return classNum <= 5 ? 'प्राथमिक खंड (कक्षा 1 से 5)' : 'पूर्व माध्यमिक खंड (कक्षा 6 से 8)';
+}
 
 export const EXAM_TYPES: { id: ExamType; label: string; shortLabel: string }[] = [
   { id: 'quarterly', label: 'त्रैमासिक परीक्षा', shortLabel: 'त्रैमासिक' },

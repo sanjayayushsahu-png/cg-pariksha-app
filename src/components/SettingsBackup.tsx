@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AppSettings, ClassNum, MarksStore, SchoolProfile, Student, SyncMeta } from '../types';
+import { AppSettings, ClassNum, MarksStore, SchoolLevel, SchoolProfile, Student, SyncMeta } from '../types';
 import {
   buildBackupSnapshot,
   mergeBackupStates,
@@ -7,7 +7,12 @@ import {
   parseBackupSnapshot,
   PersistedState,
 } from '../utils/storage';
-import { CLASS_LIST, getClassLabel } from '../utils/academic';
+import {
+  CLASS_LIST,
+  getClassLabel,
+  resolveSchoolLevel,
+  SCHOOL_LEVEL_OPTIONS,
+} from '../utils/academic';
 import { ClusterSelect } from './ClusterSelect';
 import {
   Save,
@@ -56,6 +61,9 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
   const [block, setBlock] = useState(school.block);
   const [cluster, setCluster] = useState(school.cluster);
   const [schoolName, setSchoolName] = useState(school.schoolName);
+  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(() =>
+    resolveSchoolLevel(school, students)
+  );
   const [session, setSession] = useState(school.session);
   const [udiseCode, setUdiseCode] = useState(school.udiseCode || '');
 
@@ -103,6 +111,7 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
       block: block.trim(),
       cluster: cluster.trim(),
       schoolName: schoolName.trim(),
+      schoolLevel,
       session: session.trim() || '2026-27',
       udiseCode: cleanUdise,
       setupCompleted: true,
@@ -293,6 +302,29 @@ export const SettingsBackup: React.FC<SettingsBackupProps> = ({
                 onChange={(e) => setSession(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1.5">
+              शाला स्तर (School Level — प्राथमिक / पूर्व माध्यमिक / एकीकृत मर्ज)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {SCHOOL_LEVEL_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSchoolLevel(opt.id)}
+                  className={`min-h-[48px] px-3.5 py-2 rounded-xl border-2 text-left transition cursor-pointer ${
+                    schoolLevel === opt.id
+                      ? 'border-sky-600 bg-sky-50 text-sky-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">{opt.shortLabel}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{opt.classesLabel}</div>
+                </button>
+              ))}
             </div>
           </div>
 

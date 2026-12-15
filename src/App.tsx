@@ -932,6 +932,7 @@ export default function App() {
 
           {activeTab === 'marks' && (
             <MarksEntry
+              school={state.school}
               students={state.students}
               marks={state.marks}
               settings={state.settings}

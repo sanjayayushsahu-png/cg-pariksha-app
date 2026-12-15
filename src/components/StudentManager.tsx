@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ClassNum, Gender, SchoolProfile, Student } from '../types';
 import {
-  CLASS_LIST,
+  getClassesForSchool,
   getClassLabel,
   isValidDOB,
   makeDuplicateKey,
@@ -42,6 +42,11 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
   onDeleteStudent,
   onBulkAddStudents,
 }) => {
+  const allowedClasses = useMemo(
+    () => getClassesForSchool(school, students),
+    [school, students]
+  );
+
   const [filterClass, setFilterClass] = useState<ClassNum | 'all'>('all');
   const [sortBy, setSortBy] = useState<'roll' | 'name'>('roll');
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,7 +62,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState<Gender>('boy');
   const [pen, setPen] = useState('');
-  const [classNum, setClassNum] = useState<ClassNum>(1);
+  const [classNum, setClassNum] = useState<ClassNum>(allowedClasses[0] ?? 1);
   const [rollNo, setRollNo] = useState('');
   const [formError, setFormError] = useState('');
   const [toast, setToast] = useState('');
@@ -79,7 +84,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
   };
 
   const openAddForm = () => {
-    const targetCls = filterClass === 'all' ? 1 : filterClass;
+    const targetCls = filterClass === 'all' ? (allowedClasses[0] ?? 1) : filterClass;
     setEditingStudent(null);
     setName('');
     setFatherName('');
@@ -292,8 +297,10 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
             }
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
-            <option value="all">सभी कक्षाएं (कक्षा 1 से 8)</option>
-            {CLASS_LIST.map((cls) => (
+            <option value="all">
+              सभी कक्षाएं ({getClassLabel(allowedClasses[0])} से {getClassLabel(allowedClasses[allowedClasses.length - 1])})
+            </option>
+            {allowedClasses.map((cls) => (
               <option key={cls} value={cls}>
                 {getClassLabel(cls)} ({students.filter((s) => s.classNum === cls).length})
               </option>
@@ -604,7 +611,7 @@ export const StudentManager: React.FC<StudentManagerProps> = ({
                     }}
                     className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                   >
-                    {CLASS_LIST.map((cls) => (
+                    {allowedClasses.map((cls) => (
                       <option key={cls} value={cls}>
                         {getClassLabel(cls)}
                       </option>

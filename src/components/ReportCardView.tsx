@@ -7,12 +7,13 @@ import {
   Student,
 } from '../types';
 import {
-  CLASS_LIST,
   computeStudentConsolidatedResult,
   formatPercent,
+  getClassesForSchool,
   getClassLabel,
   getGradeRemark,
   getMaxMarksRule,
+  getSectionLabelForClass,
   GRADE_SCALE,
   sortStudents,
 } from '../utils/academic';
@@ -59,7 +60,7 @@ const SingleProgressCard: React.FC<{
             जिला: <span className="font-bold">{school.district}</span>
           </p>
           <div className="mt-2.5 inline-block px-5 py-1 border-2 border-slate-900 rounded font-extrabold text-sm sm:text-base">
-            प्रगति पत्रक (प्रगति प्रतिवेदन) — सत्र {school.session}
+            प्रगति पत्रक — {getSectionLabelForClass(student.classNum)} (सत्र {school.session})
           </div>
         </div>
 
@@ -285,16 +286,27 @@ export const ReportCardView: React.FC<ReportCardViewProps> = ({
   marks,
   settings,
 }) => {
+  const allowedClasses = useMemo(
+    () => getClassesForSchool(school, students),
+    [school, students]
+  );
+
   const initialClass = useMemo<ClassNum>(() => {
-    const firstWithStudents = CLASS_LIST.find((c) =>
+    const firstWithStudents = allowedClasses.find((c) =>
       students.some((s) => s.classNum === c)
     );
-    return firstWithStudents ?? 1;
-  }, []);
+    return firstWithStudents ?? allowedClasses[0] ?? 1;
+  }, [allowedClasses]);
 
   const [selectedClass, setSelectedClass] = useState<ClassNum>(initialClass);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [printMode, setPrintMode] = useState<'single' | 'all'>('single');
+
+  useEffect(() => {
+    if (!allowedClasses.includes(selectedClass)) {
+      setSelectedClass(allowedClasses[0] ?? 1);
+    }
+  }, [allowedClasses, selectedClass]);
 
   const classStudents = useMemo(
     () =>
@@ -376,9 +388,9 @@ export const ReportCardView: React.FC<ReportCardViewProps> = ({
             onChange={(e) => setSelectedClass(Number(e.target.value) as ClassNum)}
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
-            {CLASS_LIST.map((cls) => (
+            {allowedClasses.map((cls) => (
               <option key={cls} value={cls}>
-                {getClassLabel(cls)} ({students.filter((s) => s.classNum === cls).length} छात्र)
+                {getClassLabel(cls)} — {cls <= 5 ? 'प्राथमिक' : 'पूर्व माध्यमिक'} ({students.filter((s) => s.classNum === cls).length} छात्र)
               </option>
             ))}
           </select>
