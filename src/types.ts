@@ -89,6 +89,18 @@ export interface AdminUser {
   created_at: string;
 }
 
+export interface ClusterSchool {
+  id: string;
+  udise_code: string;
+  school_name: string;
+  school_type: string;
+  district: string;
+  block: string;
+  cluster: string;
+  added_by: string;
+  created_at: string;
+}
+
 export interface CloudSchoolRecord {
   id: string;
   udise_code: string;

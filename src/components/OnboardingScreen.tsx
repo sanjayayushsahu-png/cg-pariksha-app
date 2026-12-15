@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SchoolProfile } from '../types';
 import { ClusterSelect } from './ClusterSelect';
 import { BrandLogo } from './BrandLogo';
+import { ClusterSchoolOption, fetchSchoolsByCluster } from '../utils/cloudSync';
 import {
   GraduationCap,
   MapPin,
@@ -33,6 +34,22 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [session, setSession] = useState(initialSchool.session || '2026-27');
   const [loadDemo, setLoadDemo] = useState(false);
   const [error, setError] = useState('');
+  const [clusterSchools, setClusterSchools] = useState<ClusterSchoolOption[]>([]);
+
+  // Fetch CAC-registered schools for the selected Cluster so teachers can pick their school in 1 click!
+  useEffect(() => {
+    let active = true;
+    if (!cluster.trim()) {
+      setClusterSchools([]);
+      return;
+    }
+    void fetchSchoolsByCluster(cluster).then((list) => {
+      if (active) setClusterSchools(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [cluster]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,6 +197,37 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               />
             </div>
           </div>
+
+          {/* CAC-Registered Schools Quick Picker (Zero UDISE Typos!) */}
+          {clusterSchools.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
+              <label className="block text-xs font-extrabold text-sky-900">
+                संकुल "{cluster}" की पंजीकृत शाला चुनें (नाम व UDISE स्वतः भर जाएगा):
+              </label>
+              <select
+                value={
+                  clusterSchools.some((s) => s.udise_code === udiseCode) ? udiseCode : ''
+                }
+                onChange={(e) => {
+                  const chosen = clusterSchools.find((s) => s.udise_code === e.target.value);
+                  if (chosen) {
+                    setSchoolName(chosen.school_name);
+                    setUdiseCode(chosen.udise_code);
+                  }
+                }}
+                className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-sky-300 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500"
+              >
+                <option value="">
+                  — पंजीकृत शाला चुनें ({clusterSchools.length} उपलब्ध) या नीचे नया लिखें —
+                </option>
+                {clusterSchools.map((s) => (
+                  <option key={s.udise_code} value={s.udise_code}>
+                    {s.school_name} ({s.udise_code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-bold text-slate-700 mb-1.5">

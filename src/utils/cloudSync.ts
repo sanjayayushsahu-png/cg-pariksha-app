@@ -586,3 +586,148 @@ export async function deleteAdminUser(
     return { ok: false, message: err instanceof Error ? err.message : 'त्रुटि हुई' };
   }
 }
+
+/* ================= CAC & BLOCK ADMIN SCHOOL REGISTRATION ================= */
+
+export interface ClusterSchoolOption {
+  udise_code: string;
+  school_name: string;
+  cluster: string;
+  block: string;
+  district: string;
+}
+
+/**
+ * Fetches unique registered schools for a given cluster so teachers on OnboardingScreen
+ * can pick their school directly without typing/mistyping the 11-digit UDISE code.
+ */
+export async function fetchSchoolsByCluster(
+  cluster: string
+): Promise<ClusterSchoolOption[]> {
+  if (!isSupabaseConfigured || !supabase) return [];
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return [];
+  const cleanCluster = cluster.trim();
+  if (!cleanCluster) return [];
+
+  try {
+    const { data, error } = await supabase
+      .from('school_exam_sync')
+      .select('udise_code, school_name, cluster, block, district, updated_at')
+      .eq('cluster', cleanCluster)
+      .order('updated_at', { ascending: false });
+
+    if (error || !Array.isArray(data)) return [];
+
+    // Deduplicate by 11-digit UDISE keeping the latest school_name
+    const seen = new Map<string, ClusterSchoolOption>();
+    for (const row of data) {
+      const u = String(row.udise_code ?? '').trim();
+      if (!/^\d{11}$/.test(u) || seen.has(u)) continue;
+      seen.set(u, {
+        udise_code: u,
+        school_name: String(row.school_name ?? '').trim(),
+        cluster: String(row.cluster ?? '').trim(),
+        block: String(row.block ?? '').trim(),
+        district: String(row.district ?? '').trim(),
+      });
+    }
+    return Array.from(seen.values()).sort((a, b) =>
+      a.school_name.localeCompare(b.school_name, 'hi')
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Safely registers a new school under a Cluster (used by CAC for their own cluster, or Block Admin).
+ * Strictly INSERT-only: if (udise_code, academic_session) already exists, it NEVER overwrites existing students/marks!
+ */
+export async function registerClusterSchool(payload: {
+  udiseCode: string;
+  schoolName: string;
+  cluster: string;
+  block: string;
+  district: string;
+  session: string;
+}): Promise<{ ok: boolean; record?: CloudSchoolRecord; message?: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return {
+      ok: false,
+      message: 'इंटरनेट बंद है। नया स्कूल जोड़ने के लिए कृपया ऑनलाइन कनेक्ट करें।',
+    };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, message: 'Supabase कनेक्शन उपलब्ध नहीं है।' };
+  }
+
+  const udise = payload.udiseCode.replace(/\D/g, '').trim();
+  const schoolName = payload.schoolName.trim();
+  const cluster = payload.cluster.trim();
+  const block = payload.block.trim() || 'साजा';
+  const district = payload.district.trim() || 'बेमेतरा';
+  const session = payload.session.trim() || '2026-27';
+
+  if (!/^\d{11}$/.test(udise)) {
+    return {
+      ok: false,
+      message: `यूडाइस कोड ठीक 11 अंकों का होना चाहिए (अभी ${udise.length} अंक हैं)।`,
+    };
+  }
+  if (!schoolName) {
+    return { ok: false, message: 'कृपया स्कूल का नाम दर्ज करें।' };
+  }
+  if (!cluster) {
+    return { ok: false, message: 'कृपया संकुल चुनें।' };
+  }
+
+  try {
+    // Check if already registered for this session so existing data is NEVER overwritten
+    const { data: existing } = await supabase
+      .from('school_exam_sync')
+      .select('id, school_name, cluster')
+      .eq('udise_code', udise)
+      .eq('academic_session', session)
+      .maybeSingle();
+
+    if (existing) {
+      return {
+        ok: false,
+        message: `यह UDISE कोड (${udise}) सत्र ${session} में पहले से "${existing.school_name}" (संकुल: ${existing.cluster}) के नाम से पंजीकृत है!`,
+      };
+    }
+
+    const { data, error } = await supabase
+      .from('school_exam_sync')
+      .insert({
+        udise_code: udise,
+        academic_session: session,
+        district,
+        block,
+        cluster,
+        school_name: schoolName,
+        total_students: 0,
+        students_data: [],
+        marks_data: {},
+        settings_data: {},
+        updated_at: new Date().toISOString(),
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      return { ok: false, message: `स्कूल जोड़ने में त्रुटि: ${error.message}` };
+    }
+
+    return {
+      ok: true,
+      record: data as CloudSchoolRecord,
+      message: `"${schoolName}" (UDISE: ${udise}) सफलतापूर्वक संकुल "${cluster}" में जुड़ गया!`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'नेटवर्क त्रुटि',
+    };
+  }
+}

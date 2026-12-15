@@ -29,6 +29,7 @@ import {
   fetchAdminUsers,
   fetchAllSyncedSchools,
   formatSyncTimestamp,
+  registerClusterSchool,
   toggleAdminUserActive,
   updateAdminUserPin,
 } from '../utils/cloudSync';
@@ -55,6 +56,7 @@ import {
   Download,
   Database,
   X,
+  PlusCircle,
 } from 'lucide-react';
 
 type AdminExamFilter = ExamType | 'consolidated';
@@ -78,8 +80,19 @@ export const AdminDashboard: React.FC = () => {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
-  // Sub-tab inside Admin Dashboard (Block Admin gets 'reports' + 'users'; CAC gets 'reports' only)
-  const [adminSubTab, setAdminSubTab] = useState<'reports' | 'users'>('reports');
+  // Sub-tab inside Admin Dashboard (Both Block Admin & CAC get 'reports' + 'schools'; Block Admin also gets 'users')
+  const [adminSubTab, setAdminSubTab] = useState<'reports' | 'schools' | 'users'>('reports');
+
+  // Add Cluster School form state (CAC locked to own cluster; Block Admin can choose any cluster)
+  const [newSchoolCluster, setNewSchoolCluster] = useState('मोहतरा');
+  const [newSchoolUdise, setNewSchoolUdise] = useState('');
+  const [newSchoolName, setNewSchoolName] = useState('');
+  const [newSchoolSession, setNewSchoolSession] = useState('2026-27');
+  const [addingSchool, setAddingSchool] = useState(false);
+  const [schoolFormMsg, setSchoolFormMsg] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   // Cloud school records
   const [records, setRecords] = useState<CloudSchoolRecord[]>([]);
@@ -142,6 +155,7 @@ export const AdminDashboard: React.FC = () => {
     // Lock cluster immediately for CAC Sub-Admin
     if (res.user.role === 'cac') {
       setSelectedCluster(res.user.cluster);
+      setNewSchoolCluster(res.user.cluster);
     } else {
       setSelectedCluster('all');
     }
@@ -201,6 +215,46 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
     setRecords((prev) => prev.filter((r) => r.id !== record.id));
+  };
+
+  const handleAddClusterSchool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    setSchoolFormMsg(null);
+    const targetCluster = isCAC ? currentUser.cluster : newSchoolCluster;
+    setAddingSchool(true);
+    const res = await registerClusterSchool({
+      udiseCode: newSchoolUdise,
+      schoolName: newSchoolName,
+      cluster: targetCluster,
+      block: currentUser.block || 'साजा',
+      district: 'बेमेतरा',
+      session: newSchoolSession,
+    });
+    setAddingSchool(false);
+
+    if (!res.ok) {
+      setSchoolFormMsg({
+        type: 'error',
+        text: res.message ?? 'स्कूल जोड़ने में त्रुटि हुई।',
+      });
+      return;
+    }
+
+    setSchoolFormMsg({
+      type: 'success',
+      text: res.message ?? 'स्कूल सफलतापूर्वक जोड़ा गया!',
+    });
+    setNewSchoolUdise('');
+    setNewSchoolName('');
+    if (res.record) {
+      setRecords((prev) => [res.record!, ...prev]);
+      if (selectedSession === 'all') {
+        setSelectedSession(res.record.academic_session);
+      }
+    } else {
+      void handleFetchCloudData();
+    }
   };
 
   const handleCreateAdminUser = async (e: React.FormEvent) => {
@@ -857,20 +911,35 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {isBlockAdmin && (
-              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setAdminSubTab('reports')}
-                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
-                    adminSubTab === 'reports'
-                      ? 'bg-sky-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  स्कूल रिपोर्ट
-                </button>
+            <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1">
+              <button
+                type="button"
+                onClick={() => setAdminSubTab('reports')}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                  adminSubTab === 'reports'
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                स्कूल रिपोर्ट
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminSubTab('schools');
+                  setSchoolFormMsg(null);
+                }}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                  adminSubTab === 'schools'
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <PlusCircle className="w-3.5 h-3.5" />
+                {isCAC ? 'संकुल स्कूल जोड़ें' : 'स्कूल जोड़ें'}
+              </button>
+              {isBlockAdmin && (
                 <button
                   type="button"
                   onClick={() => {
@@ -886,8 +955,8 @@ export const AdminDashboard: React.FC = () => {
                   <UserCog className="w-3.5 h-3.5" />
                   एडमिन / CAC जोड़ें ({adminUsers.length})
                 </button>
-              </div>
-            )}
+              )}
+            </div>
 
             <button
               type="button"
@@ -1219,8 +1288,17 @@ export const AdminDashboard: React.FC = () => {
                           {row.record.cluster}
                         </td>
                         <td className="px-2.5 py-2.5 text-left">
-                          <div className="font-extrabold text-slate-900">
-                            {row.record.school_name}
+                          <div className="font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                            <span>{row.record.school_name}</span>
+                            {row.studentCount === 0 ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                एंट्री शेष
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                सिंक ✓
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] font-mono text-slate-500">
                             UDISE: {row.record.udise_code} • सत्र {row.record.academic_session}
@@ -1299,6 +1377,227 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
           )}
+        </div>
+      ) : adminSubTab === 'schools' ? (
+        /* ================= SUB-TAB C: CAC & BLOCK ADMIN ADD SCHOOL TO CLUSTER ================= */
+        <div className="space-y-5">
+          {schoolFormMsg && (
+            <div
+              className={`p-3.5 rounded-xl border text-sm font-bold flex items-center gap-2 ${
+                schoolFormMsg.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-rose-50 border-rose-300 text-rose-800'
+              }`}
+            >
+              {schoolFormMsg.type === 'success' ? (
+                <CheckCircle2 className="w-5 h-5 shrink-0" />
+              ) : (
+                <AlertCircle className="w-5 h-5 shrink-0" />
+              )}
+              {schoolFormMsg.text}
+            </div>
+          )}
+
+          {/* Add New School Form */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+            <div className="flex items-center gap-2.5 mb-4 pb-3 border-b border-slate-100">
+              <Building2 className="w-5 h-5 text-sky-600" />
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-base sm:text-lg">
+                  {isCAC
+                    ? `संकुल "${currentUser.cluster}" में नया स्कूल जोड़ें`
+                    : 'किसी भी संकुल में नया स्कूल जोड़ें'}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  यहाँ जोड़े गए स्कूल सीधे शिक्षक के शाला सेटअप ड्रॉपडाउन में दिखेंगे — जिससे UDISE कोड में कभी गलती नहीं होगी। (मौजूदा अंक डेटा पर कोई असर नहीं होगा)
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleAddClusterSchool} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  {isCAC ? (
+                    <>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        आपका संकुल (लॉक्ड)
+                      </label>
+                      <input
+                        type="text"
+                        value={currentUser.cluster}
+                        readOnly
+                        className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-sm font-extrabold text-slate-700 cursor-not-allowed"
+                      />
+                    </>
+                  ) : (
+                    <ClusterSelect
+                      label="संकुल चुनें (44 संकुल साजा)"
+                      value={newSchoolCluster}
+                      onChange={setNewSchoolCluster}
+                      required
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-slate-700">
+                      11 अंकों का UDISE कोड <span className="text-rose-500">*</span>
+                    </label>
+                    <span
+                      className={`text-[11px] font-extrabold ${
+                        newSchoolUdise.length === 11
+                          ? 'text-emerald-600'
+                          : newSchoolUdise.length > 0
+                            ? 'text-rose-600'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {newSchoolUdise.length}/11
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={11}
+                    value={newSchoolUdise}
+                    onChange={(e) =>
+                      setNewSchoolUdise(e.target.value.replace(/\D/g, '').slice(0, 11))
+                    }
+                    placeholder="जैसे: 22231200701"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    स्कूल का पूरा नाम <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={newSchoolName}
+                    onChange={(e) => setNewSchoolName(e.target.value)}
+                    placeholder="जैसे: शासकीय प्राथमिक शाला गाड़ाभाठा"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    शैक्षणिक सत्र
+                  </label>
+                  <input
+                    type="text"
+                    value={newSchoolSession}
+                    onChange={(e) => setNewSchoolSession(e.target.value)}
+                    placeholder="2026-27"
+                    className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={addingSchool}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center gap-2 shadow-xs cursor-pointer"
+              >
+                <PlusCircle className="w-4 h-4" />
+                {addingSchool ? 'जुड़ रहा है...' : 'संकुल में स्कूल जोड़ें'}
+              </button>
+            </form>
+          </div>
+
+          {/* Registered Schools List for CAC's Cluster / Block */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-extrabold text-slate-900 text-sm sm:text-base">
+                {isCAC
+                  ? `संकुल "${currentUser.cluster}" के पंजीकृत स्कूल (${roleScopedRecords.length})`
+                  : `पंजीकृत स्कूल सूची (${roleScopedRecords.length})`}
+              </h3>
+              <span className="text-xs font-bold text-slate-500">
+                नोट: जिन स्कूलों में छात्र दर्ज हो चुके हैं उन्हें CAC द्वारा हटाया/बदला नहीं जा सकता
+              </span>
+            </div>
+
+            {roleScopedRecords.length === 0 ? (
+              <div className="p-8 text-center text-sm font-bold text-slate-500">
+                अभी कोई स्कूल पंजीकृत नहीं है — ऊपर फॉर्म से अपने संकुल के स्कूल जोड़ें।
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs sm:text-sm text-left border-collapse">
+                  <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <tr>
+                      <th className="px-4 py-3 font-bold">क्र.</th>
+                      <th className="px-4 py-3 font-bold">संकुल</th>
+                      <th className="px-4 py-3 font-bold">स्कूल का नाम</th>
+                      <th className="px-4 py-3 font-bold">UDISE कोड</th>
+                      <th className="px-4 py-3 font-bold">सत्र</th>
+                      <th className="px-4 py-3 font-bold">स्थिति</th>
+                      <th className="px-4 py-3 font-bold text-right">कार्य</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {roleScopedRecords.map((rec, idx) => {
+                      const stuCount = Array.isArray(rec.students_data)
+                        ? rec.students_data.length
+                        : rec.total_students || 0;
+                      const canDelete = isBlockAdmin || (isCAC && stuCount === 0);
+                      return (
+                        <tr key={rec.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 font-mono text-xs text-slate-500">
+                            {idx + 1}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-700">{rec.cluster}</td>
+                          <td className="px-4 py-3 font-extrabold text-slate-900">
+                            {rec.school_name}
+                          </td>
+                          <td className="px-4 py-3 font-mono font-bold text-sky-700">
+                            {rec.udise_code}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs">{rec.academic_session}</td>
+                          <td className="px-4 py-3">
+                            {stuCount > 0 ? (
+                              <span className="inline-block px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">
+                                ✅ सिंक ({stuCount} छात्र)
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-xs font-extrabold">
+                                ⏳ एंट्री शेष (0 छात्र)
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {canDelete ? (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRecord(rec)}
+                                className="p-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                                title={
+                                  isCAC
+                                    ? 'खाली पंजीकृत स्कूल हटाएं'
+                                    : 'क्लाउड रिकॉर्ड हटाएं'
+                                }
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            ) : (
+                              <span className="text-[11px] font-bold text-slate-400">
+                                सुरक्षित (Read-Only)
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       ) : (
         /* ================= SUB-TAB B: BLOCK ADMIN & CAC SUB-ADMIN MANAGEMENT ================= */
