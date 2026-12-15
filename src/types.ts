@@ -57,6 +57,12 @@ export interface Student {
   dob: string;            // जन्म तिथि (DD/MM/YYYY — वैकल्पिक)
   gender?: Gender;        // लिंग (बालक / बालिका)
   pen?: string;           // स्थायी शिक्षा संख्या (Student PEN — वैकल्पिक, डुप्लीकेट रोकथाम हेतु)
+  apaarId?: string;       // अपार आई.डी. नं. (APAAR ID — वैकल्पिक)
+  admissionNo?: string;   // शाला प्रवेशांक (वैकल्पिक)
+  caste?: string;         // जाति (वैकल्पिक)
+  certNo?: string;        // प्रमाण पत्र क्रमांक (वैकल्पिक)
+  medium?: string;        // माध्यम (डिफ़ॉल्ट: हिन्दी)
+  coScholastic?: Record<string, string>; // सह-संज्ञानात्मक ग्रेड (खेलकूद, योग, आदि)
   classNum: ClassNum;     // कक्षा (1 से 8)
   rollNo: string;         // रोल नंबर / सरल क्रमांक
   createdAt: string;

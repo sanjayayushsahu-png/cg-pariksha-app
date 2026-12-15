@@ -1027,6 +1027,7 @@ export default function App() {
               students={state.students}
               marks={state.marks}
               settings={state.settings}
+              onUpdateStudent={handleUpdateStudent}
             />
           )}
 

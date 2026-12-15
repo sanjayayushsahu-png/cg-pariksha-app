@@ -68,4 +68,19 @@
   .print-bw th {
     background-color: #f1f5f9 !important;
   }
+
+  /* HD Full-Color Vector Certificate Print Rules (Classes 1–8 Progress Cards & 5th/8th Certificates) */
+  .print-color-hd,
+  .print-color-hd * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    color-adjust: exact !important;
+  }
+
+  .print-color-hd {
+    max-width: 100% !important;
+    width: 100% !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }
