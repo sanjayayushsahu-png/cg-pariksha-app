@@ -216,15 +216,22 @@ export const BoardProgressCard: React.FC<BoardProgressCardProps> = ({
   const isClass5 = student.classNum === 5;
   const theme = getProgressCardTheme(student.classNum);
 
+  const qRule = getMaxMarksRule(student.classNum, 'quarterly', settings);
   const hRule = getMaxMarksRule(student.classNum, 'halfYearly', settings);
   const aRule = getMaxMarksRule(student.classNum, 'annual', settings);
   const subjectDefs = isClass5 ? CLASS_5_BOARD_SUBJECTS : CLASS_8_BOARD_SUBJECTS;
   const coScholasticDefs = isClass5 ? CO_SCHOLASTIC_CLASS_5 : CO_SCHOLASTIC_CLASS_8;
 
-  // Compute subject-wise 30% Half-Yearly + 70% Annual Board Result
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  // Compute subject-wise Consolidated Result: 25% Quarterly + 25% Half-Yearly + 50% Annual (out of 100)
   const rows = subjectDefs.map((sub) => {
+    const qMark = getSubjectMark(marks, student.id, 'quarterly', sub.id);
     const hMark = getSubjectMark(marks, student.id, 'halfYearly', sub.id);
     const aMark = getSubjectMark(marks, student.id, 'annual', sub.id);
+
+    const hasQ = qMark.written !== null || qMark.project !== null;
+    const qTotal = hasQ ? (qMark.written ?? 0) + (qMark.project ?? 0) : null;
 
     const hasHy = hMark.written !== null || hMark.project !== null;
     const hyTotal = hasHy ? (hMark.written ?? 0) + (hMark.project ?? 0) : null;
@@ -234,49 +241,58 @@ export const BoardProgressCard: React.FC<BoardProgressCardProps> = ({
     const hasAn = hasAnWritten || hasAnProject;
     const anTotal = hasAn ? (aMark.written ?? 0) + (aMark.project ?? 0) : null;
 
-    // Normalize HY to annual max if class 5 annual is configured as 100 in settings
-    const hyScaled =
-      hyTotal !== null
-        ? hRule.total > 0 && hRule.total !== aRule.total
-          ? (hyTotal / hRule.total) * aRule.total
-          : hyTotal
-        : null;
+    const q25 =
+      qTotal !== null && qRule.total > 0 ? round2((qTotal / qRule.total) * 25) : null;
+    const hy25 =
+      hyTotal !== null && hRule.total > 0 ? round2((hyTotal / hRule.total) * 25) : null;
+    const an50 =
+      anTotal !== null && aRule.total > 0 ? round2((anTotal / aRule.total) * 50) : null;
 
-    const hy30 = hyScaled !== null ? Math.round(hyScaled * 0.3) : null;
-    const an70 = anTotal !== null ? Math.round(anTotal * 0.7) : null;
-    const hasCombined = hy30 !== null || an70 !== null;
-    const combinedTotal = hasCombined ? (hy30 ?? 0) + (an70 ?? 0) : null;
-    const pct = combinedTotal !== null ? (combinedTotal / aRule.total) * 100 : null;
+    const hasCombined = q25 !== null || hy25 !== null || an50 !== null;
+    const combinedTotal = hasCombined
+      ? round2((q25 ?? 0) + (hy25 ?? 0) + (an50 ?? 0))
+      : null;
+    const combinedMax =
+      (q25 !== null ? 25 : 0) + (hy25 !== null ? 25 : 0) + (an50 !== null ? 50 : 0);
+    const pct =
+      combinedTotal !== null && combinedMax > 0
+        ? (combinedTotal / combinedMax) * 100
+        : null;
     const grade = calculateGrade(pct);
 
     return {
       ...sub,
-      maxMarks: aRule.total,
+      qTotal,
       hyTotal,
       anWritten: aMark.written,
       anProject: aMark.project,
       anTotal,
-      hy30,
-      an70,
+      q25,
+      hy25,
+      an50,
       combinedTotal,
+      combinedMax,
       grade,
     };
   });
 
-  const maxGrandTotal = rows.reduce((acc, r) => acc + r.maxMarks, 0);
+  const hasAnyQ = rows.some((r) => r.qTotal !== null);
   const hasAnyHy = rows.some((r) => r.hyTotal !== null);
   const hasAnyAnWritten = rows.some((r) => r.anWritten !== null);
   const hasAnyAnProject = rows.some((r) => r.anProject !== null);
   const hasAnyAn = rows.some((r) => r.anTotal !== null);
   const hasAnyCombined = rows.some((r) => r.combinedTotal !== null);
 
+  const sumQ = rows.reduce((acc, r) => acc + (r.qTotal ?? 0), 0);
   const sumHy = rows.reduce((acc, r) => acc + (r.hyTotal ?? 0), 0);
   const sumAnWritten = rows.reduce((acc, r) => acc + (r.anWritten ?? 0), 0);
   const sumAnProject = rows.reduce((acc, r) => acc + (r.anProject ?? 0), 0);
   const sumAnTotal = rows.reduce((acc, r) => acc + (r.anTotal ?? 0), 0);
-  const sumHy30 = rows.reduce((acc, r) => acc + (r.hy30 ?? 0), 0);
-  const sumAn70 = rows.reduce((acc, r) => acc + (r.an70 ?? 0), 0);
-  const grandTotal = rows.reduce((acc, r) => acc + (r.combinedTotal ?? 0), 0);
+  const sumQ25 = round2(rows.reduce((acc, r) => acc + (r.q25 ?? 0), 0));
+  const sumHy25 = round2(rows.reduce((acc, r) => acc + (r.hy25 ?? 0), 0));
+  const sumAn50 = round2(rows.reduce((acc, r) => acc + (r.an50 ?? 0), 0));
+  const grandTotal = round2(rows.reduce((acc, r) => acc + (r.combinedTotal ?? 0), 0));
+  const maxGrandTotal = rows.reduce((acc, r) => acc + r.combinedMax, 0);
 
   const grandPct =
     hasAnyCombined && maxGrandTotal > 0 ? (grandTotal / maxGrandTotal) * 100 : null;
@@ -306,7 +322,7 @@ export const BoardProgressCard: React.FC<BoardProgressCardProps> = ({
 
   const dobDots = formatDobDots(student.dob);
   const dobHindiWords = dateToHindiWords(student.dob);
-  const totalInWords = hasAnyCombined ? numberToHindiWords(grandTotal) : '';
+  const totalInWords = hasAnyCombined ? numberToHindiWords(Math.round(grandTotal)) : '';
   const certNoDisplay =
     student.certNo?.trim() || `${isClass5 ? '50' : '80'}${String(serialIndex + 101).padStart(3, '0')}`;
   const examCenterDisplay = options.examCenter.trim() || school.schoolName;
@@ -527,60 +543,63 @@ export const BoardProgressCard: React.FC<BoardProgressCardProps> = ({
             {options.examMode === 'supplementary' ? 'पूरक परीक्षा' : 'वार्षिक परीक्षा'}
           </div>
 
-          {/* 5. Dual-Panel Marks Table (Scholastic + Co-Scholastic Side-by-Side) */}
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_185px] gap-1.5 items-stretch">
+          {/* 5. Dual-Panel Marks Table (Scholastic 25%+25%+50% + Co-Scholastic Side-by-Side) */}
+          <div className="grid grid-cols-1 md:grid-cols-[1fr_165px] gap-1.5 items-stretch">
             {/* LEFT PANEL: सैद्धांतिक विषय */}
             <div className="overflow-x-auto">
-              <table className="w-full h-full border-collapse border border-slate-900 text-center text-[10px] sm:text-[11px]">
+              <table className="w-full h-full border-collapse border border-slate-900 text-center text-[9.5px] sm:text-[10.5px]">
                 <thead>
                   <tr style={{ backgroundColor: theme.barBg }} className="text-white">
-                    <th colSpan={10} className="border border-slate-900 py-1 font-extrabold text-xs">
+                    <th colSpan={11} className="border border-slate-900 py-1 font-extrabold text-xs">
                       सैद्धांतिक विषय
                     </th>
                   </tr>
                   <tr style={{ backgroundColor: theme.tableHeaderBg }} className="leading-tight">
-                    <th rowSpan={2} className="border border-slate-900 px-1.5 py-1 font-extrabold text-left min-w-[78px]">
+                    <th rowSpan={2} className="border border-slate-900 px-1.5 py-1 font-extrabold text-left min-w-[74px]">
                       विषय
                     </th>
                     <th rowSpan={2} className="border border-slate-900 px-1 py-1 font-extrabold">
-                      पूर्णांक
-                      <div className="text-[9px] font-bold">
-                        {aRule.written}+{aRule.project}
-                      </div>
+                      त्रैमासिक
+                      <div className="text-[8.5px] font-semibold">({qRule.total})</div>
                     </th>
                     <th rowSpan={2} className="border border-slate-900 px-1 py-1 font-extrabold">
                       अर्धवार्षिक
-                      <div className="text-[9px] font-semibold">
-                        ({hRule.total} अंक)
-                      </div>
+                      <div className="text-[8.5px] font-semibold">({hRule.total})</div>
                     </th>
                     <th colSpan={3} className="border border-slate-900 px-1 py-1 font-extrabold">
-                      वार्षिक परीक्षा पूर्णांक {aRule.total} अंक
+                      वार्षिक परीक्षा ({aRule.total} अंक)
                     </th>
-                    <th colSpan={4} className="border border-slate-900 px-1 py-1 font-extrabold">
-                      अधिभार सहित परिणाम (अर्धवार्षिक 30% + वार्षिक 70%)
+                    <th colSpan={5} className="border border-slate-900 px-1 py-1 font-extrabold">
+                      अधिभार सहित परिणाम (त्रै. 25% + अर्ध. 25% + वा. 50% = 100)
                     </th>
                   </tr>
-                  <tr style={{ backgroundColor: theme.tableSubHeaderBg }} className="text-[9px] sm:text-[10px] leading-tight">
-                    <th className="border border-slate-900 px-1 py-1 font-bold">
-                      लिखित
-                      <div>({aRule.written} अंक)</div>
+                  <tr style={{ backgroundColor: theme.tableSubHeaderBg }} className="text-[8.5px] sm:text-[9.5px] leading-tight">
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">
+                      लि.
+                      <div>({aRule.written})</div>
                     </th>
-                    <th className="border border-slate-900 px-1 py-1 font-bold">
-                      प्रायोजना
-                      <div>({aRule.project} अंक)</div>
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">
+                      प्रा.
+                      <div>({aRule.project})</div>
                     </th>
-                    <th className="border border-slate-900 px-1 py-1 font-bold">कुल योग</th>
-                    <th className="border border-slate-900 px-1 py-1 font-bold">
-                      अर्धवार्षिक
-                      <div>30%</div>
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">योग</th>
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">
+                      त्रै.
+                      <div>25%</div>
                     </th>
-                    <th className="border border-slate-900 px-1 py-1 font-bold">
-                      वार्षिक
-                      <div>70%</div>
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">
+                      अर्ध.
+                      <div>25%</div>
                     </th>
-                    <th className="border border-slate-900 px-1 py-1 font-bold">कुल योग</th>
-                    <th className="border border-slate-900 px-1 py-1 font-bold">ग्रेड</th>
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">
+                      वा.
+                      <div>50%</div>
+                    </th>
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">
+                      कुल योग
+                      <div>(100)</div>
+                    </th>
+                    <th className="border border-slate-900 px-0.5 py-1 font-bold">ग्रेड</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -589,62 +608,70 @@ export const BoardProgressCard: React.FC<BoardProgressCardProps> = ({
                       <td className="border border-slate-900 px-1.5 py-1.5 text-left font-extrabold">
                         {r.label}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5 font-extrabold">
-                        {r.maxMarks}
+                      <td className="border border-slate-900 px-0.5 py-1.5">
+                        {r.qTotal !== null ? r.qTotal : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5">
+                      <td className="border border-slate-900 px-0.5 py-1.5">
                         {r.hyTotal !== null ? r.hyTotal : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5">
+                      <td className="border border-slate-900 px-0.5 py-1.5">
                         {r.anWritten !== null ? r.anWritten : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5">
+                      <td className="border border-slate-900 px-0.5 py-1.5">
                         {r.anProject !== null ? r.anProject : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5 font-extrabold">
+                      <td className="border border-slate-900 px-0.5 py-1.5 font-extrabold">
                         {r.anTotal !== null ? r.anTotal : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5">
-                        {r.hy30 !== null ? r.hy30 : '-'}
+                      <td className="border border-slate-900 px-0.5 py-1.5">
+                        {r.q25 !== null ? r.q25 : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5">
-                        {r.an70 !== null ? r.an70 : '-'}
+                      <td className="border border-slate-900 px-0.5 py-1.5">
+                        {r.hy25 !== null ? r.hy25 : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5 font-extrabold">
+                      <td className="border border-slate-900 px-0.5 py-1.5">
+                        {r.an50 !== null ? r.an50 : '-'}
+                      </td>
+                      <td className="border border-slate-900 px-0.5 py-1.5 font-extrabold">
                         {r.combinedTotal !== null ? r.combinedTotal : '-'}
                       </td>
-                      <td className="border border-slate-900 px-1 py-1.5 font-extrabold">
+                      <td className="border border-slate-900 px-0.5 py-1.5 font-extrabold">
                         {r.grade}
                       </td>
                     </tr>
                   ))}
 
                   {/* योग Row */}
-                  <tr style={{ backgroundColor: theme.totalRowBg }} className="font-extrabold text-xs">
+                  <tr style={{ backgroundColor: theme.totalRowBg }} className="font-extrabold text-[10.5px]">
                     <td className="border border-slate-900 px-1.5 py-1.5 text-left">योग</td>
-                    <td className="border border-slate-900 px-1 py-1.5">{maxGrandTotal}</td>
-                    <td className="border border-slate-900 px-1 py-1.5">
+                    <td className="border border-slate-900 px-0.5 py-1.5">
+                      {hasAnyQ ? sumQ : '-'}
+                    </td>
+                    <td className="border border-slate-900 px-0.5 py-1.5">
                       {hasAnyHy ? sumHy : '-'}
                     </td>
-                    <td className="border border-slate-900 px-1 py-1.5">
+                    <td className="border border-slate-900 px-0.5 py-1.5">
                       {hasAnyAnWritten ? sumAnWritten : '-'}
                     </td>
-                    <td className="border border-slate-900 px-1 py-1.5">
+                    <td className="border border-slate-900 px-0.5 py-1.5">
                       {hasAnyAnProject ? sumAnProject : '-'}
                     </td>
-                    <td className="border border-slate-900 px-1 py-1.5">
+                    <td className="border border-slate-900 px-0.5 py-1.5">
                       {hasAnyAn ? sumAnTotal : '-'}
                     </td>
-                    <td className="border border-slate-900 px-1 py-1.5">
-                      {hasAnyHy ? sumHy30 : '-'}
+                    <td className="border border-slate-900 px-0.5 py-1.5">
+                      {hasAnyQ ? sumQ25 : '-'}
                     </td>
-                    <td className="border border-slate-900 px-1 py-1.5">
-                      {hasAnyAn ? sumAn70 : '-'}
+                    <td className="border border-slate-900 px-0.5 py-1.5">
+                      {hasAnyHy ? sumHy25 : '-'}
                     </td>
-                    <td className="border border-slate-900 px-1 py-1.5">
-                      {hasAnyCombined ? grandTotal : '-'}
+                    <td className="border border-slate-900 px-0.5 py-1.5">
+                      {hasAnyAn ? sumAn50 : '-'}
                     </td>
-                    <td className="border border-slate-900 px-1 py-1.5">{overallGrade}</td>
+                    <td className="border border-slate-900 px-0.5 py-1.5">
+                      {hasAnyCombined ? `${grandTotal}/${maxGrandTotal}` : '-'}
+                    </td>
+                    <td className="border border-slate-900 px-0.5 py-1.5">{overallGrade}</td>
                   </tr>
                 </tbody>
               </table>
